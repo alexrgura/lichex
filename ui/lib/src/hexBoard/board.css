@@ -9,3 +9,12 @@
 .hex-board__selected .hex-board__tile { fill: #b8cf7b; stroke: #354827; stroke-width: 2; }
 .hex-board__marker { display: none; fill: #1e352c; opacity: .7; pointer-events: none; }
 .hex-board__destination .hex-board__marker { display: block; }
+.hex-board__coordinates {
+  fill: currentColor;
+  font: 600 12px system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  text-anchor: middle;
+  dominant-baseline: middle;
+  pointer-events: none;
+  user-select: none;
+}

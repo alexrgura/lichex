@@ -15,10 +15,12 @@ export interface BoardOptions {
   orientation: Color;
   pieceUrl: (piece: Piece) => string;
   cellLabel?: (key: CellKey) => string;
+  coordinates?: boolean;
   onMove: (move: Move) => void;
 }
 
 const radius = 5;
+const files = 'abcdefghikl';
 const size = 26;
 const width = Math.sqrt(3) * size;
 const svgNamespace = 'http://www.w3.org/2000/svg';
@@ -30,6 +32,15 @@ export const contains = ({ q, r }: Cell): boolean =>
 export const cells: readonly Cell[] = Array.from({ length: 11 }, (_, q) =>
   Array.from({ length: 11 }, (_, r) => ({ q: q - radius, r: r - radius })),
 ).flat().filter(contains);
+
+const firstQ = (r: number) => Math.max(-radius, -radius - r);
+const lastQ = (r: number) => Math.min(radius, radius - r);
+const rankOf = ({ q, r }: Cell) => q - firstQ(r) + 1;
+
+export function glinskiCoordinate(key: CellKey): string {
+  const [q, r] = key.split(',').map(Number);
+  return files[r + radius] + rankOf({ q, r });
+}
 
 export function project({ q, r }: Cell, orientation: Color): { x: number; y: number } {
   const sign = orientation === 'white' ? 1 : -1;
@@ -65,6 +76,34 @@ function svg<K extends keyof SVGElementTagNameMap>(name: K): SVGElementTagNameMa
   return document.createElementNS(svgNamespace, name);
 }
 
+function drawCoordinates(group: SVGGElement, orientation: Color): void {
+  group.replaceChildren();
+
+  function label(kind: 'file' | 'rank', text: string, x: number, y: number): void {
+    const element = svg('text');
+    element.dataset[kind] = text;
+    element.setAttribute('x', String(x));
+    element.setAttribute('y', String(y));
+    element.textContent = text;
+    group.append(element);
+  }
+
+  for (let r = -radius; r <= radius; r++) {
+    const q = orientation === 'white' ? firstQ(r) : lastQ(r);
+    const { x, y } = project({ q, r }, orientation);
+    label('file', files[r + radius], x, y + width / 2 + 10);
+  }
+
+  for (let rank = 1; rank <= radius * 2 + 1; rank++) {
+    // Ranks are numbered from White's end of each file. Pick their outermost cell on the viewer's right.
+    const edge = Math.min(radius, radius * 2 + 1 - rank);
+    const r = orientation === 'white' ? edge : -edge;
+    const q = firstQ(r) + rank - 1;
+    const { x, y } = project({ q, r }, orientation);
+    label('rank', String(rank), x + size + 10, y);
+  }
+}
+
 type CellView = { group: SVGGElement; image: SVGImageElement };
 const keyboardDirections: Record<string, Cell> = {
   ArrowLeft: { q: 0, r: -1 },
@@ -87,7 +126,13 @@ export function mountHexBoard(host: HTMLElement, initial: Position, options: Boa
 
   const board = svg('svg');
   board.classList.add('hex-board');
-  board.setAttribute('viewBox', `${-height} ${-bounds} ${height * 2} ${bounds * 2}`);
+  const gutter = options.coordinates === false ? 0 : 18;
+  const viewWidth = height + gutter;
+  const viewHeight = bounds + gutter;
+  board.setAttribute('viewBox', `${-viewWidth} ${-viewHeight} ${viewWidth * 2} ${viewHeight * 2}`);
+  const coordinates = svg('g');
+  coordinates.classList.add('hex-board__coordinates');
+  coordinates.setAttribute('aria-hidden', 'true');
   board.setAttribute('role', 'group');
   board.setAttribute('aria-label', 'Hexagonal chessboard');
 
@@ -101,7 +146,7 @@ export function mountHexBoard(host: HTMLElement, initial: Position, options: Boa
       const piece = position.pieces.get(key);
       const isDestination = !!destinations && destinations.has(key);
       const label = piece ? `${piece.color} ${piece.role}` : 'empty';
-      group.setAttribute('aria-label', `${options.cellLabel?.(key) ?? `Cell ${cell.q}, ${cell.r}`}: ${label}${isDestination ? ', legal destination' : ''}`);
+      group.setAttribute('aria-label', `${options.cellLabel?.(key) ?? glinskiCoordinate(key)}: ${label}${isDestination ? ', legal destination' : ''}`);
       group.setAttribute('aria-pressed', String(selected === key));
       group.classList.toggle('hex-board__selected', selected === key);
       group.classList.toggle('hex-board__destination', isDestination);
@@ -173,6 +218,10 @@ export function mountHexBoard(host: HTMLElement, initial: Position, options: Boa
     });
     board.append(group);
   }
+  if (options.coordinates !== false) {
+    drawCoordinates(coordinates, orientation);
+    board.append(coordinates);
+  }
   host.append(board);
   render();
 
@@ -184,6 +233,7 @@ export function mountHexBoard(host: HTMLElement, initial: Position, options: Boa
     },
     setOrientation(next: Color) {
       orientation = next;
+      if (options.coordinates !== false) drawCoordinates(coordinates, orientation);
       render();
     },
     destroy() {

@@ -10,7 +10,7 @@ import { licon } from 'lib/licon';
 import { ShowClockTenths } from 'lib/prefs';
 import { bind, hl, mountApp } from 'lib/view';
 import { createHexChallenge, hexInviteKey, hexSeatKey } from 'lib/hexBoard/challenge';
-import { mountHexBoard } from 'lib/hexBoard/board';
+import { glinskiCoordinate, mountHexBoard } from 'lib/hexBoard/board';
 import type { CellKey, Color, Move, Piece, Position, Role } from 'lib/hexBoard/board';
 
 interface RoundPosition {
@@ -57,11 +57,6 @@ const roleLetters: Record<Role, string> = {
   knight: 'N',
   pawn: 'P',
 };
-
-function coordinate(key: CellKey): string {
-  const [q, r] = key.split(',').map(Number);
-  return 'abcdefghikl'[r + 5] + (q - Math.max(-5, -5 - r) + 1);
-}
 
 async function request(path: string, method: string, seat?: string, body?: object): Promise<Response> {
   const headers = new Headers({ 'X-Requested-With': 'XMLHttpRequest' });
@@ -197,7 +192,6 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
     {
       orientation,
       pieceUrl: ({ color, role }) => `/assets/piece/cburnett/${color[0]}${roleLetters[role]}.svg`,
-      cellLabel: coordinate,
       onMove: move => void sendMove(move),
     },
   );
@@ -275,7 +269,7 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
       const ply = replay?.ply ?? moves.length;
       const rows = moves.map((move, index) => ({
         ply: index + 1,
-        san: `${coordinate(move.from)}–${coordinate(move.to)}${move.promotion ? '=' + roleLetters[move.promotion] : ''}`,
+        san: `${glinskiCoordinate(move.from)}–${glinskiCoordinate(move.to)}${move.promotion ? '=' + roleLetters[move.promotion] : ''}`,
       }));
       const count = () => state?.moves.length ?? 0;
       const current = () => replay?.ply ?? count();
