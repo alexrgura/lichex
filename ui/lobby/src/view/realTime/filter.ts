@@ -40,6 +40,8 @@ function initialize(ctrl: LobbyController, el: FilterNode) {
       ctrl.redraw();
     });
 
+  if (!$ratingRange.length) return;
+
   function changeRatingRange(e?: Event) {
     const minVal = $minInput.val() as string;
     const maxVal = $maxInput.val() as string;

@@ -13,13 +13,13 @@ export default function (ctrl: LobbyController) {
   if (ctrl.filter.open) filterBody = filterView.render(ctrl);
   switch (ctrl.mode) {
     case 'chart':
-      res = ctrl.filter.filter(ctrl.hooks.hooks);
+      res = ctrl.filter.filter([...ctrl.hooks.hooks, ...(ctrl.hexLobby?.hooks ?? [])]);
       nbFiltered = res.hidden;
       body = filterBody || chart.render(ctrl, res.visible);
       modeToggle = ctrl.filter.open ? null : chart.toggle(ctrl);
       break;
     default:
-      res = ctrl.filter.filter(ctrl.hooks.stepHooks);
+      res = ctrl.filter.filter([...ctrl.hooks.stepHooks, ...(ctrl.hexLobby?.hooks ?? [])]);
       nbFiltered = res.hidden;
       body = filterBody || list.render(ctrl, res.visible);
       modeToggle = ctrl.filter.open ? null : list.toggle(ctrl);

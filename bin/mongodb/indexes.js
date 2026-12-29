@@ -353,6 +353,11 @@ db.tutor_queue.createIndex({ requestedAt: 1 });
 db.tutor_report.createIndex({ 'config.user': 1, at: -1 });
 db.tutor_report.createIndex({ at: -1 }); // for duration estimation
 
+db.local_hex_game.createIndex(
+  { lobbyUntil: 1 },
+  { expireAfterSeconds: 0, partialFilterExpression: { joined: false } },
+);
+
 // you may want to run these on the puzzle database
 db.puzzle2_round.createIndex({ p: 1 }, { partialFilterExpression: { t: { $exists: true } } });
 db.puzzle2_round.createIndex({ u: 1, d: -1 }, { partialFilterExpression: { u: { $exists: 1 } } });

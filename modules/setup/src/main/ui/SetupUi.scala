@@ -31,7 +31,7 @@ final class SetupUi(helpers: Helpers):
       )
     }
 
-  def filter(form: Form[?])(using ctx: Context) = frag(
+  def filter(form: Form[?], includeHex: Boolean)(using ctx: Context) = frag(
     st.form(novalidate)(
       p(cls := "header")(trans.site.filterGames()),
       table(
@@ -41,7 +41,8 @@ final class SetupUi(helpers: Helpers):
             td(
               setupCheckboxes(
                 form("variant"),
-                translatedVariantChoicesWithVariants(_.key.value)
+                translatedVariantChoicesWithVariants(_.key.value) ++
+                  Option.when(includeHex)(("glinski", "Gliński’s Hexagonal Chess", None))
               )
             )
           ),

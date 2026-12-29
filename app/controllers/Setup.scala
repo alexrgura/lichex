@@ -208,7 +208,7 @@ final class Setup(
               case None => JsonBadRequest("Authentication required")
 
   def filterForm = Open:
-    Ok.snip(views.setup.filter(forms.filter))
+    Ok.snip(views.setup.filter(forms.filter, env.config.getOptional[Boolean]("hex.local.enabled").contains(true)))
 
   def validateFen = Open:
     (get("fen").map(Fen.Full.clean): Option[Fen.Full]).flatMap(ValidFen(getBool("strict"))) match

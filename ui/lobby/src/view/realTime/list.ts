@@ -2,13 +2,13 @@ import { isTouchDevice } from 'lib/device';
 import { perfName } from 'lib/game/perf';
 import perfIcons from 'lib/game/perfIcons';
 import { licon } from 'lib/licon';
-import { bind, dataIcon, tr, span, td, button, th, thead, tbody, icon, table } from 'lib/view';
+import { bind, onInsert, dataIcon, tr, span, td, button, th, thead, tbody, icon, table } from 'lib/view';
 import { profileUrl } from 'lib/view/userLink';
 
 import type LobbyController from '@/ctrl';
 import { sort as sortHooks } from '@/hooks';
 import type { Hook } from '@/interfaces';
-import { variantOf } from '@/variant';
+import { glinskiName, variantOf } from '@/variant';
 
 function renderHook(ctrl: LobbyController, hook: Hook) {
   return tr(
@@ -20,9 +20,10 @@ function renderHook(ctrl: LobbyController, hook: Hook) {
       title: hook.disabled
         ? ''
         : hook.action === 'join'
-          ? i18n.site.joinTheGame + ' | ' + perfName(hook.perf)
+          ? i18n.site.joinTheGame + ' | ' + (hook.variant === 'glinski' ? glinskiName : perfName(hook.perf))
           : i18n.site.cancel,
       'data-id': hook.id,
+      tabindex: hook.disabled ? -1 : 0,
     },
     [
       td(
@@ -30,9 +31,14 @@ function renderHook(ctrl: LobbyController, hook: Hook) {
           ? span('.ulink.ulpt.mobile-powertip', { 'data-href': profileUrl(hook.u) }, hook.u)
           : i18n.site.anonymous,
       ),
-      !ctrl.me ? null : td(!ctrl.opts.showRatings ? '' : [hook.rating + (hook.prov ? '?' : '')]),
+      !ctrl.me ? null : td(!ctrl.opts.showRatings ? '' : (hook.rating ?? '') + (hook.prov ? '?' : '')),
       td(hook.clock),
-      td(span({ ...dataIcon(perfIcons[hook.perf]) }, i18n.site[hook.ra ? 'rated' : 'casual'])),
+      td(
+        span(
+          { ...dataIcon(hook.variant === 'glinski' ? licon.Swords : perfIcons[hook.perf]) },
+          hook.variant === 'glinski' ? glinskiName : i18n.site[hook.ra ? 'rated' : 'casual'],
+        ),
+      ),
     ],
   );
 }
@@ -40,8 +46,6 @@ function renderHook(ctrl: LobbyController, hook: Hook) {
 const isStandard = (value: boolean) => (hook: Hook) => (variantOf(hook) === 'standard') === value;
 
 const isMine = (hook: Hook) => hook.action === 'cancel';
-
-const isNotMine = (hook: Hook) => !isMine(hook);
 
 export const toggle = (ctrl: LobbyController) =>
   button('.toggle', {
@@ -52,28 +56,24 @@ export const toggle = (ctrl: LobbyController) =>
   });
 
 export const render = (ctrl: LobbyController, allHooks: Hook[]) => {
-  const mine = allHooks.find(isMine);
-  const max = mine ? 13 : 14;
-  const hooks = allHooks.slice(0, max);
+  const mine = allHooks.filter(isMine);
+  const max = 14 - mine.length;
+  const hooks = allHooks.filter(hook => !isMine(hook)).slice(0, max);
   const render = (hook: Hook) => renderHook(ctrl, hook);
-  const standards = hooks.filter(isNotMine).filter(isStandard(true));
+  const standards = hooks.filter(isStandard(true));
   sortHooks(ctrl.sort, standards);
 
-  const variants = hooks
-    .filter(isNotMine)
-    .filter(isStandard(false))
-    .slice(0, Math.max(0, max - standards.length - 1));
+  const variants = hooks.filter(isStandard(false)).slice(0, Math.max(0, max - standards.length - 1));
   sortHooks(ctrl.sort, variants);
 
   const renderedHooks = [
+    ...mine.map(render),
     ...standards.map(render),
     variants.length
       ? tr('.variants', { key: 'variants' }, td({ attrs: { colspan: 5 } }, '— ' + i18n.site.variant + ' —'))
       : null,
     ...variants.map(render),
   ];
-
-  if (mine) renderedHooks.unshift(render(mine));
 
   return table('.hooks__list', [
     thead(
@@ -106,18 +106,20 @@ export const render = (ctrl: LobbyController, allHooks: Hook[]) => {
     tbody(
       {
         class: { stepping: ctrl.hooks.stepping },
-        hook: bind(
-          'click',
-          async e => {
-            let el = e.target as HTMLElement;
-            if (isTouchDevice() && el.closest('.mobile-powertip')) return;
-            do {
-              el = el.parentNode as HTMLElement;
-              if (el.nodeName === 'TR') return ctrl.clickHook(el.dataset['id']!);
-            } while (el.nodeName !== 'TABLE');
-          },
-          ctrl.redraw,
-        ),
+        hook: onInsert((el: HTMLElement) => {
+          const activate = (e: Event) => {
+            if (!(e.target instanceof HTMLElement)) return;
+            const row = e.target.closest<HTMLElement>('tr[data-id]');
+            if (row && !(isTouchDevice() && e.target.closest('.mobile-powertip')))
+              void ctrl.clickHook(row.dataset.id!);
+          };
+          el.addEventListener('click', activate);
+          el.addEventListener('keydown', (e: KeyboardEvent) => {
+            if (e.key !== 'Enter' && e.key !== ' ') return;
+            e.preventDefault();
+            activate(e);
+          });
+        }),
       },
       renderedHooks,
     ),

@@ -6,6 +6,7 @@ import { wsPingInterval } from 'lib/socket';
 import { storage, type LichessStorage } from 'lib/storage';
 
 import Filter from './filter';
+import HexLobby from './hexLobby';
 import LobbyHooks from './hooks';
 import type {
   LobbyOpts,
@@ -41,6 +42,7 @@ export default class LobbyController {
   pools: Pool[];
   filter: Filter;
   hooks: LobbyHooks;
+  hexLobby?: HexLobby;
   setupCtrl: SetupController;
 
   private readonly poolInStorage: LichessStorage;
@@ -72,6 +74,7 @@ export default class LobbyController {
       else if (this.hasOngoingRealTimeGame(false)) this.stores.tab.set('now_playing');
       this.tab = this.stores.tab.get();
     }
+    if (opts.hexEnabled && !this.me?.isBot && !this.playban) this.hexLobby = new HexLobby(this);
     this.mode = this.stores.mode.get();
     this.sort = this.me ? this.stores.sort.get() : 'time';
 
@@ -143,6 +146,7 @@ export default class LobbyController {
     this.flushHooksSchedule();
 
     this.startWatching();
+    void this.hexLobby?.refresh();
 
     if (this.playban) {
       if (this.playban.remainingSeconds < 86400)
@@ -201,6 +205,7 @@ export default class LobbyController {
         this.hooks.setAll([]);
       }
       this.tab = this.stores.tab.set(tab);
+      if (tab === 'real_time') void this.hexLobby?.refresh();
       this.redraw();
     }
     this.filter.open = false;
@@ -221,6 +226,8 @@ export default class LobbyController {
   };
 
   clickHook = async (id: string) => {
+    const hexHook = this.hexLobby?.hooks.find(hook => hook.id === id);
+    if (hexHook) return this.hexLobby?.click(hexHook);
     const hook = this.hooks.find(id);
     if (!hook || hook.disabled || this.hooks.stepping || this.redirecting) return;
     if (hook.action === 'cancel' || (await variantConfirm(hook.perf))) this.socket.send(hook.action, hook.id);

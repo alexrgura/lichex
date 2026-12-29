@@ -7,6 +7,7 @@ import { profileUrl } from 'lib/view/userLink';
 
 import type LobbyController from '@/ctrl';
 import type { Hook } from '@/interfaces';
+import { glinskiName } from '@/variant';
 
 const percents = (v: number) => v + '%';
 
@@ -44,7 +45,10 @@ function renderPlot(ctrl: LobbyController, hook: Hook) {
   ].join('.');
   return h('span#' + klass, {
     key: hook.id,
-    attrs: { 'data-icon': perfIcons[hook.perf], style: `bottom:${percents(bottom)};left:${percents(left)}` },
+    attrs: {
+      'data-icon': hook.variant === 'glinski' ? licon.Swords : perfIcons[hook.perf],
+      style: `bottom:${percents(bottom)};left:${percents(left)}`,
+    },
     hook: {
       ...onInsert(el => {
         $(el).powerTip({
@@ -70,10 +74,10 @@ function renderPlot(ctrl: LobbyController, hook: Hook) {
 
 function renderHook(ctrl: LobbyController, hook: Hook): string {
   let html = '<div class="inner">';
-  if (hook.rating) {
+  if (hook.u) {
     html += `<a class="opponent ulpt is color-icon" href="${hook.u ? profileUrl(hook.u) : '#'}">`;
     html += ' ' + hook.u;
-    if (ctrl.opts.showRatings) html += ' (' + hook.rating + (hook.prov ? '?' : '') + ')';
+    if (ctrl.opts.showRatings && hook.rating) html += ' (' + hook.rating + (hook.prov ? '?' : '') + ')';
     html += '</a>';
   } else {
     html += '<span class="opponent anon">' + i18n.site.anonymous + '</span>';
@@ -81,7 +85,9 @@ function renderHook(ctrl: LobbyController, hook: Hook): string {
   html += '<div class="inner-clickable">';
   html += `<div>${hook.clock}</div>`;
   html +=
-    '<icon data-icon="' + perfIcons[hook.perf] + '"> ' + i18n.site[hook.ra ? 'rated' : 'casual'] + '</icon>';
+    hook.variant === 'glinski'
+      ? `<icon data-icon="${licon.Swords}"> ${glinskiName}</icon>`
+      : `<icon data-icon="${perfIcons[hook.perf]}"> ${i18n.site[hook.ra ? 'rated' : 'casual']}</icon>`;
   html += '</div></div>';
   return html;
 }

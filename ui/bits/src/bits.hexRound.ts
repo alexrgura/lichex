@@ -45,6 +45,7 @@ interface GameState {
   status: GameStatus;
   seat: Color | null;
   guest: Color;
+  players?: Partial<Record<Color, string | null>> | null;
   computer: { color: Color; level: number; simulations: number } | null;
   winner: Color | null;
   abortedBy: Color | null;
@@ -259,9 +260,7 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
         const label =
           state?.computer?.color === color
             ? computerName(state.computer.level)
-            : color === 'white'
-              ? 'White'
-              : 'Black';
+            : (state?.players?.[color] ?? (color === 'white' ? 'White' : 'Black'));
         return hl(`div.ruser.ruser-${position}.user-link`, { class: { online: joined, offline: !joined } }, [
           hl('icon.line'),
           hl('name', joined ? label : `Waiting for ${label}`),
@@ -604,13 +603,14 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
       promotionPanel.hidden = true;
       displayPosition();
       redrawPlayers.forEach(redraw => redraw());
-      if (next.computer) {
-        const player = document.querySelector<HTMLElement>(
-          `.game__meta__players .player.${next.computer.color}`,
-        );
+      for (const color of ['white', 'black'] as const) {
+        const computer = next.computer?.color === color ? next.computer : undefined;
+        const name = computer ? computerName(computer.level) : next.players?.[color];
+        if (!name) continue;
+        const player = document.querySelector<HTMLElement>(`.game__meta__players .player.${color}`);
         if (player) {
-          player.textContent = computerName(next.computer.level);
-          player.title = `${next.computer.simulations.toLocaleString()} simulations per move`;
+          player.textContent = name;
+          if (computer) player.title = `${computer.simulations.toLocaleString()} simulations per move`;
         }
       }
       if (next.status !== 'playing' || next.takebackOffer) confirming = undefined;

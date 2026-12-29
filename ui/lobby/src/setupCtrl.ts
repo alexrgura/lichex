@@ -70,7 +70,14 @@ export default class SetupController {
     const requestedVariant = forceOptions?.variant || storeProps.variant;
     const variant = requestedVariant === 'glinski' && !this.hexAllowed() ? 'standard' : requestedVariant;
     const storedTimeMode = forceOptions?.timeMode || storeProps.timeMode;
-    const timeMode = variant === 'glinski' && storedTimeMode === 'correspondence' ? 'unlimited' : storedTimeMode;
+    const timeMode =
+      variant !== 'glinski'
+        ? storedTimeMode
+        : this.gameType === 'hook'
+          ? 'realTime'
+          : storedTimeMode === 'correspondence'
+            ? 'unlimited'
+            : storedTimeMode;
     this.variant = propWithEffect(variant, this.onDropdownChange);
     this.fen = this.propWithApply(forceOptions?.fen || storeProps.fen);
     const canChangeTimeMode = !!this.root.me || this.gameType !== 'hook';
@@ -222,13 +229,15 @@ export default class SetupController {
   hexAllowed = (): boolean =>
     !!this.root.opts.hexEnabled &&
     !this.forced?.variant &&
-    ((this.gameType === 'friend' && !this.friendUser) ||
+    ((this.gameType === 'hook' && !!this.root.hexLobby) ||
+      (this.gameType === 'friend' && !this.friendUser) ||
       (this.gameType === 'ai' && this.hexZeroLevels().length > 0));
 
   selectVariant = (variant: SetupVariant): void => {
     if (variant === 'glinski') {
       if (!this.hexAllowed()) return;
-      if (this.timeControl.mode() === 'correspondence') this.timeControl.mode('unlimited');
+      if (this.gameType === 'hook') this.timeControl.mode('realTime');
+      else if (this.timeControl.mode() === 'correspondence') this.timeControl.mode('unlimited');
     }
     this.variant(variant);
   };
@@ -236,7 +245,14 @@ export default class SetupController {
   setupClock = (): TimeControl => {
     const tc = this.timeControl;
     return this.variant() === 'glinski'
-      ? new TimeControl(tc.mode, ['unlimited', 'realTime'], tc.timeV, tc.incrementV, tc.daysV, tc.presets)
+      ? new TimeControl(
+          tc.mode,
+          this.gameType === 'hook' ? ['realTime'] : ['unlimited', 'realTime'],
+          tc.timeV,
+          tc.incrementV,
+          tc.daysV,
+          tc.presets,
+        )
       : tc;
   };
 
@@ -323,6 +339,12 @@ export default class SetupController {
       this.loading = true;
       this.dialog?.redraw();
       try {
+        if (this.gameType === 'hook') {
+          await this.root.hexLobby?.create(this.timeControl.time(), this.timeControl.increment());
+          this.loading = false;
+          this.dialog?.close();
+          return;
+        }
         const timed = this.timeControl.isRealTime();
         await createHexChallenge(
           timed ? this.timeControl.time() : 0,
