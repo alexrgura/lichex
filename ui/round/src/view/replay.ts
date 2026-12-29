@@ -1,12 +1,13 @@
 import { blurIfPrimaryClick, repeater } from 'lib';
 import { throttle } from 'lib/async';
 import { displayColumns } from 'lib/device';
-import { finished, aborted, userAnalysable, playable, capitalize } from 'lib/game';
+import { finished, aborted, userAnalysable, playable } from 'lib/game';
 import { game as gameRoute } from 'lib/game/router';
 import viewStatus from 'lib/game/view/status';
 import {
   roundIndexTag as indexTag,
   roundMoveRows,
+  roundOpeningMessage,
   roundMovesTag as movesTag,
   roundMoveTag as moveTag,
   roundReplayTag as rmovesTag,
@@ -20,7 +21,6 @@ import {
   type LooseVNode,
   hl,
   onInsert,
-  dataIcon,
 } from 'lib/view';
 
 import type RoundController from '../ctrl';
@@ -168,12 +168,7 @@ function initMessage(ctrl: RoundController) {
     playable(d) &&
     d.game.turns === 0 &&
     !d.player.spectator &&
-    hl('div.message', { attrs: dataIcon(licon.InfoCircle) }, [
-      hl('div', [
-        i18n.site[`youPlayThe${capitalize(ctrl.data.player.color)}Pieces`],
-        d.player.color === 'white' && [hl('br'), hl('strong', i18n.site.itsYourTurn)],
-      ]),
-    ])
+    roundOpeningMessage(d.player.color)
   );
 }
 

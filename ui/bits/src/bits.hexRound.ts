@@ -5,9 +5,10 @@ import { renderChat } from 'lib/chat/renderChat';
 import { ClockCtrl } from 'lib/game/clock/clockCtrl';
 import { renderClock } from 'lib/game/clock/clockView';
 import { confirmRoundAction, roundAction } from 'lib/game/view/roundAction';
-import { roundMoveRows, roundMovesTag, roundReplayTag } from 'lib/game/view/roundMoves';
+import { roundMoveRows, roundMovesTag, roundOpeningMessage, roundReplayTag } from 'lib/game/view/roundMoves';
 import { licon } from 'lib/licon';
 import { ShowClockTenths } from 'lib/prefs';
+import { storage } from 'lib/storage';
 import { bind, hl, mountApp } from 'lib/view';
 import { createHexChallenge, hexInviteKey, hexSeatKey } from 'lib/hexBoard/challenge';
 import { glinskiCoordinate, mountHexBoard } from 'lib/hexBoard/board';
@@ -19,7 +20,7 @@ interface RoundPosition {
   lastMove?: Move;
 }
 
-type GameStatus = 'waiting' | 'playing' | 'checkmate' | 'stalemate' | 'timeout' | 'resigned' | 'draw' | 'cancelled';
+type GameStatus = 'waiting' | 'playing' | 'checkmate' | 'stalemate' | 'timeout' | 'resigned' | 'draw' | 'cancelled' | 'aborted';
 interface ClockState {
   initial: number;
   white: number;
@@ -42,6 +43,7 @@ interface GameState {
   seat: Color | null;
   guest: Color;
   winner: Color | null;
+  abortedBy: Color | null;
   drawOffer: Color | null;
   clock: ClockState | null;
   moves: RecordedMove[];
@@ -228,6 +230,9 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
     }),
   );
 
+  const canAbort = () => state?.status === 'playing' && state.moves.length < 2;
+  const started = () => state?.status === 'playing' && state.moves.length >= 2;
+
   const redrawActions = mountApp({
     el: document.querySelector('#hex-actions > div')!,
     makeCtrl: redraw => redraw,
@@ -256,15 +261,17 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
                 () => changeConfirmation(),
               )
             : [
+                canAbort() &&
+                  roundAction('abort', licon.X, i18n.site.abortGame, canAbort, () => void gameAction('abort'), site.blindMode),
                 roundAction(
                   'draw-yes',
                   licon.OneHalf,
                   drawLabel,
-                  () => !ownOffer,
+                  () => !!started() && !ownOffer,
                   () => changeConfirmation('draw'),
                   site.blindMode,
                 ),
-                roundAction('resign', licon.FlagOutline, i18n.site.resign, () => true, () => changeConfirmation('resign'), site.blindMode),
+                roundAction('resign', licon.FlagOutline, i18n.site.resign, started, () => changeConfirmation('resign'), site.blindMode),
               ]),
       ]);
     },
@@ -306,7 +313,9 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
           arrow('last', licon.JumpLast, 'Last move', count),
           roundAction('flip', licon.Switch, i18n.site.flipBoard, () => true, flipBoard, site.blindMode),
         ]),
-        hl('div.col1-moves.hex-move-row', [
+        state?.seat && state.status === 'playing' && !moves.length
+          ? roundOpeningMessage(state.seat)
+          : hl('div.col1-moves.hex-move-row', [
           hl('span.hex-mobile-replay', [prev()]),
           hl(roundMovesTag, {
             attrs: { 'aria-label': 'Moves' },
@@ -481,7 +490,7 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
       if (next.status !== 'playing') confirming = undefined;
       redrawActions();
     }
-    const moveText = JSON.stringify(next.moves);
+    const moveText = JSON.stringify([next.status, next.seat, next.moves]);
     if (moveText !== movesDisplay) {
       movesDisplay = moveText;
       redrawMoves();
@@ -501,6 +510,8 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
     if (next.status === 'timeout') return `Time out. ${winner} wins.`;
     if (next.status === 'resigned') return `Resignation. ${winner} wins.`;
     if (next.status === 'draw') return 'Draw agreed.';
+    if (next.status === 'aborted')
+      return next.abortedBy ? i18n.site[`${next.abortedBy}Aborted`] : i18n.site.gameAborted;
     const turn = next.seat === next.position.turn ? 'Your turn' : `${side} to move`;
     return next.check ? `${turn} · Check` : turn;
   }
@@ -555,7 +566,7 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
     }
   }
 
-  async function gameAction(action: 'resign' | 'draw'): Promise<void> {
+  async function gameAction(action: 'abort' | 'resign' | 'draw'): Promise<void> {
     if (!state || busy || !state.seat) return;
     busy = true;
     try {
@@ -568,6 +579,7 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
     }
   }
 
+  storage.make('reload-round-tabs').listen(site.reload);
   void refresh();
   window.setInterval(() => void refresh(), 900);
 }

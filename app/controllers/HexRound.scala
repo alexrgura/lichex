@@ -117,14 +117,11 @@ final class HexRound(env: Env) extends LilaController(env):
     val token = req.headers.get("X-Hex-Seat")
     games.find(bid(id)).one[Bdoc].flatMap:
       case Some(doc) if seat(doc, token).contains(guestColor(doc)) =>
-        val update =
-          if readClock(doc).isDefined then bset("joined" -> true, "clock.started" -> nowMillis)
-          else bset("joined" -> true)
         if doc.getAsOpt[Boolean]("cancelled").contains(true) then fuccess(Conflict("Challenge canceled"))
         else
           games.update.one(
             bdoc("_id" -> id, "joined" -> false, "cancelled" -> bdoc("$ne" -> true)),
-            update
+            bset("joined" -> true)
           ).map(result =>
             if result.n == 1 || doc.getAsOpt[Boolean]("joined").contains(true) then NoContent
             else Conflict("Challenge is no longer available")
@@ -172,7 +169,11 @@ final class HexRound(env: Env) extends LilaController(env):
                   "revision" -> (revision + 1)
                 )
                 val update = clock.fold(patch) { current =>
-                  patch ++ bdoc("clock" -> current.afterMove(position.turn, now).document)
+                  val nextClock = playedPlies(doc) match
+                    case 0 => current
+                    case 1 => current.copy(started = Some(now))
+                    case _ => current.afterMove(position.turn, now)
+                  patch ++ bdoc("clock" -> nextClock.document)
                 }
                 val history = Json.stringify(Json.toJson(submitted))
                 games.update.one(
@@ -219,15 +220,17 @@ final class HexRound(env: Env) extends LilaController(env):
         val now = nowMillis
         val revision = doc.getAsOpt[Int]("revision").get
         val offer = doc.getAsOpt[String]("drawOffer")
+        val opening = playedPlies(doc) < 2
         seat(doc, token) match
           case None => fuccess(Forbidden)
           case Some(_) if !(json \ "revision").asOpt[Int].contains(revision) => fuccess(Conflict("Position changed"))
           case Some(_) if result(doc, position, clock, now) != "playing" => fuccess(Conflict("Game is not active"))
           case Some(color) =>
             val changes = (json \ "action").asOpt[String] match
-              case Some("resign") => Some(bdoc("ended" -> "resigned", "winner" -> Glinski.opposite(color)))
-              case Some("draw") if offer.contains(Glinski.opposite(color)) => Some(bdoc("ended" -> "draw"))
-              case Some("draw") if offer.isEmpty => Some(bdoc("drawOffer" -> color))
+              case Some("abort") if opening => Some(bdoc("ended" -> "aborted", "abortedBy" -> color))
+              case Some("resign") if !opening => Some(bdoc("ended" -> "resigned", "winner" -> Glinski.opposite(color)))
+              case Some("draw") if !opening && offer.contains(Glinski.opposite(color)) => Some(bdoc("ended" -> "draw"))
+              case Some("draw") if !opening && offer.isEmpty => Some(bdoc("drawOffer" -> color))
               case _ => None
             changes match
               case None => fuccess(BadRequest("Action is unavailable"))
@@ -258,13 +261,22 @@ final class HexRound(env: Env) extends LilaController(env):
       val base = bdoc("initial" -> initial, "white" -> white, "black" -> black, "increment" -> increment)
       started.fold(base)(at => base ++ bdoc("started" -> at))
 
+  private def playedPlies(doc: Bdoc): Int = doc.getAsOpt[List[String]]("moves").fold(0)(_.size)
+
   private def readClock(doc: Bdoc): Option[Clock] =
     doc.getAsOpt[Bdoc]("clock").flatMap { clock =>
       for
         white <- clock.getAsOpt[Long]("white")
         black <- clock.getAsOpt[Long]("black")
         increment <- clock.getAsOpt[Long]("increment")
-      yield Clock(clock.getAsOpt[Long]("initial").getOrElse(math.max(white, black)), white, black, increment, clock.getAsOpt[Long]("started"))
+      yield
+        val initial = clock.getAsOpt[Long]("initial").getOrElse(math.max(white, black))
+        val started = clock.getAsOpt[Long]("started")
+        if playedPlies(doc) < 2 && started.isDefined && doc.getAsOpt[String]("ended").isEmpty then
+          // Old private rounds started the clock during the opening.
+          val base = if initial == 0 then increment else initial
+          Clock(initial, base, base, increment, None)
+        else Clock(initial, white, black, increment, started)
     }
 
   private def nowMillis = System.currentTimeMillis()
@@ -311,7 +323,7 @@ final class HexRound(env: Env) extends LilaController(env):
         "white" -> c.remaining("white", position.turn, at),
         "black" -> c.remaining("black", position.turn, at),
         "increment" -> c.increment,
-        "running" -> active
+        "running" -> (active && c.started.isDefined)
       )
     }
     def records(field: String): List[JsValue] = doc.getAsOpt[List[String]](field).toList.flatten.map(Json.parse)
@@ -321,6 +333,7 @@ final class HexRound(env: Env) extends LilaController(env):
       "check" -> Glinski.inCheck(position, position.turn),
       "status" -> status,
       "winner" -> winner,
+      "abortedBy" -> doc.getAsOpt[String]("abortedBy"),
       "seat" -> color,
       "guest" -> guestColor(doc),
       "drawOffer" -> doc.getAsOpt[String]("drawOffer"),

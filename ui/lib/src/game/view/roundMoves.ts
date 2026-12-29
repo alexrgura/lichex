@@ -1,11 +1,21 @@
 import { h, type VNode } from 'snabbdom';
 
-import { hl } from '@/view';
+import { licon } from '@/licon';
+import { dataIcon, hl } from '@/view';
 
 export const roundMoveTag = 'aux8';
 export const roundIndexTag = 'UkxZ';
 export const roundMovesTag = 'DV2X';
 export const roundReplayTag = 'r7lV';
+
+export function roundOpeningMessage(color: Color): VNode {
+  return hl('div.message', { attrs: dataIcon(licon.InfoCircle) }, [
+    hl('div', [
+      color === 'white' ? i18n.site.youPlayTheWhitePieces : i18n.site.youPlayTheBlackPieces,
+      color === 'white' && [hl('br'), hl('strong', i18n.site.itsYourTurn)],
+    ]),
+  ]);
+}
 
 interface DisplayMove {
   ply: number;
