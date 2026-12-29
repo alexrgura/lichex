@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo=$(cd -- "$(dirname -- "$0")/.." && pwd)
+dest=${1:-"$repo/target/hex-engine"}
+revision=f4f7aded285e07bf59126ed2c96fdcdfaea95f30
+mkdir -p "$dest"
+dest=$(cd -- "$dest" && pwd)
+source_dir="$dest/Hex-Chess-Engine-$revision"
+
+if [[ ! -d "$source_dir" ]]; then
+  download=$(mktemp -d "$dest/.download.XXXXXX")
+  trap 'rm -rf -- "$download"' EXIT
+  curl --fail --silent --show-error --location \
+    "https://codeload.github.com/FelipeLecot/Hex-Chess-Engine/tar.gz/$revision" \
+    --output "$download/source.tgz"
+  tar -xzf "$download/source.tgz" -C "$download"
+  mv "$download/Hex-Chess-Engine-$revision" "$source_dir"
+fi
+
+make -C "$source_dir"
+install -m 755 "$source_dir/hex_chess_engine" "$dest/hex_chess_engine"
+printf 'Lecot Hex Chess Engine installed at %s\n' "$dest/hex_chess_engine"

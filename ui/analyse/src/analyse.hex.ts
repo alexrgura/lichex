@@ -10,15 +10,18 @@ import {
 } from 'lib/hexBoard/game';
 import { licon } from 'lib/licon';
 import { hl, mountApp } from 'lib/view';
-import { json, jsonHeader, xhrHeader } from 'lib/xhr';
+import { json, jsonHeader, xhrHeader, url } from 'lib/xhr';
 
 import { SettingsCtrl } from './settingsCtrl';
 import { MoveTreeInteraction, renderMoveTree } from './treeView/treeView';
 import { renderReplayControls, type ReplayJump } from './view/controls';
+import { renderHexEngine, type HexEvaluation } from './view/hexEngine';
 import { renderAnalysisMoveList } from './view/moveList';
 
 interface AnalysisPosition {
   position: RoundPosition;
+  fen: string;
+  ply: number;
   destinations: Record<CellKey, CellKey[]>;
   status: 'playing' | 'checkmate' | 'stalemate';
   check: boolean;
@@ -35,6 +38,7 @@ interface AnalysisNode {
   children: AnalysisNode[];
   preferred?: AnalysisNode;
   data?: AnalysisPosition;
+  evaluation?: HexEvaluation;
 }
 
 function lineTo(node: AnalysisNode): RecordedMove[] {
@@ -47,20 +51,35 @@ function sameMove(a: RecordedMove | undefined, b: RecordedMove): boolean {
   return a?.from === b.from && a.to === b.to && a.promotion === b.promotion;
 }
 
-function loadPosition(node: AnalysisNode, move?: RecordedMove): Promise<AnalysisPosition> {
+const analysisHeaders = { ...jsonHeader, ...xhrHeader, 'Content-Type': 'application/json' };
+
+function loadPosition(node: AnalysisNode, fen?: string, move?: RecordedMove): Promise<AnalysisPosition> {
   return json('/hex/analysis', {
     method: 'POST',
-    headers: { ...jsonHeader, ...xhrHeader, 'Content-Type': 'application/json' },
+    headers: analysisHeaders,
     body: JSON.stringify({
+      fen,
       line: lineTo(node).map(({ from, to, promotion }) => ({ from, to, promotion })),
       move,
     }),
   });
 }
 
+async function search(fen: string): Promise<HexEvaluation> {
+  const response = await fetch('/hex/analysis/engine', {
+    method: 'POST',
+    headers: analysisHeaders,
+    body: JSON.stringify({ fen }),
+  });
+  if (!response.ok) throw new Error((await response.text()) || 'Engine unavailable.');
+  return response.json();
+}
+
 function setup(root: HTMLElement): void {
   const start: AnalysisNode = { id: '', path: '', ply: 0, children: [] };
   const mainline = [start];
+  const baseFen = root.dataset.fen || undefined;
+  const engineAvailable = root.dataset.engine === 'true';
   const nodes = new Map([[start.path, start]]);
   const settings = new SettingsCtrl(() => redrawMoves());
   let nextId = 1;
@@ -80,9 +99,15 @@ function setup(root: HTMLElement): void {
   let current = mainline[Math.min(ply, mainline.length - 1)];
   let orientation: Color = new URLSearchParams(location.search).get('color') === 'black' ? 'black' : 'white';
   let busy = false;
+  let engineEnabled = false;
+  let running: AnalysisNode | undefined;
+  let engineError: { node: AnalysisNode; message: string } | undefined;
   let pendingPromotion: Move | undefined;
   const promotion = root.querySelector<HTMLElement>('#hex-analysis-promotion')!;
   const piece = root.querySelector<HTMLSelectElement>('#hex-analysis-piece')!;
+  const fenForm = root.querySelector<HTMLFormElement>('#hex-analysis-fen-form')!;
+  const fenField = root.querySelector<HTMLInputElement>('#hex-analysis-fen')!;
+  const fenError = root.querySelector<HTMLElement>('#hex-analysis-fen-error')!;
   let status = '';
   let showStatus = false;
   const board = mountHexBoard(
@@ -173,9 +198,69 @@ function setup(root: HTMLElement): void {
       ]),
   });
 
+  const redrawEngine = mountApp({
+    el: root.querySelector('#hex-analysis-engine')!,
+    makeCtrl: redraw => redraw,
+    view: () => {
+      const evaluation = engineEnabled ? current.evaluation : undefined;
+      const message = !engineAvailable
+        ? 'Engine unavailable'
+        : !engineEnabled
+          ? i18n.site.computerAnalysisDisabled
+          : current.data?.status !== 'playing'
+            ? i18n.site.gameOver
+            : evaluation
+              ? `${i18n.site.depthX(evaluation.depth)} • ${evaluation.nodes.toLocaleString()} nodes`
+              : engineError?.node === current
+                ? engineError.message
+                : 'Analyzing…';
+      return renderHexEngine({
+        available: engineAvailable,
+        enabled: engineEnabled,
+        evaluation,
+        status: message,
+        toggle: () => {
+          engineEnabled = !engineEnabled;
+          engineError = undefined;
+          redrawEngine();
+          void updateEngine();
+        },
+        play: () => {
+          if (current.evaluation && engineEnabled) void play(current.evaluation.move);
+        },
+      });
+    },
+  });
+
+  async function updateEngine(): Promise<void> {
+    const node = current;
+    const data = node.data;
+    if (
+      !engineEnabled ||
+      running ||
+      node.evaluation ||
+      engineError?.node === node ||
+      data?.status !== 'playing'
+    )
+      return;
+    running = node;
+    redrawEngine();
+    try {
+      node.evaluation = await search(data.fen);
+    } catch (error) {
+      engineError = { node, message: error instanceof Error ? error.message : 'Engine unavailable.' };
+    } finally {
+      running = undefined;
+      redrawEngine();
+      if (node !== current) void updateEngine();
+    }
+  }
+
   function show(node: AnalysisNode, data: AnalysisPosition, scroll = true): void {
     node.data = data;
+    node.ply = data.ply;
     current = node;
+    fenField.value = data.fen;
     for (let child = node; child.parent; child = child.parent) child.parent.preferred = child;
     board.setPosition(boardPosition(data.position, data.destinations));
     const turn = data.position.turn === 'white' ? i18n.site.whitePlays : i18n.site.blackPlays;
@@ -190,6 +275,8 @@ function setup(root: HTMLElement): void {
             : turn;
     if (scroll) tree.requestAutoScroll('instant');
     redrawMoves();
+    redrawEngine();
+    void updateEngine();
   }
 
   function showError(message: string): void {
@@ -214,8 +301,9 @@ function setup(root: HTMLElement): void {
     busy = true;
     redrawControls();
     try {
-      show(node, await loadPosition(node), scroll);
+      show(node, await loadPosition(node, baseFen), scroll);
     } catch {
+      if (baseFen && node === start && !node.data) fenError.textContent = 'Invalid Gliński FEN.';
       showError('Could not load that position. Try again.');
     } finally {
       busy = false;
@@ -238,7 +326,7 @@ function setup(root: HTMLElement): void {
     busy = true;
     redrawControls();
     try {
-      const next = await loadPosition(current, move);
+      const next = await loadPosition(current, baseFen, move);
       if (next.move) show(addChild(current, next.move), next);
     } catch {
       showError('Could not play that move.');
@@ -247,6 +335,28 @@ function setup(root: HTMLElement): void {
       redrawControls();
     }
   }
+
+  fenForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    const button = fenForm.querySelector<HTMLButtonElement>('button')!;
+    if (button.disabled) return;
+    button.disabled = true;
+    const fen = fenField.value.trim();
+    fenError.textContent = '';
+    try {
+      const data = await loadPosition(start, fen || undefined);
+      const target = url('/hex/analysis', { fen: fen ? data.fen : undefined, color: orientation });
+      // A FEN starts a fresh tree, so returning to the previous page also returns to its original game.
+      if (location.pathname + location.search === target && !location.hash) location.reload();
+      else location.assign(target);
+    } catch {
+      fenError.textContent =
+        'Invalid Gliński FEN. Check the 11 files, the side to move, and the move counters.';
+      fenField.focus();
+    } finally {
+      button.disabled = false;
+    }
+  });
 
   root.querySelector('#hex-analysis-promote')!.addEventListener('click', () => {
     if (pendingPromotion) void play({ ...pendingPromotion, promotion: piece.value as Role });

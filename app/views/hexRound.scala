@@ -93,7 +93,7 @@ object hexRound:
         )
 
 
-  def analysis(gameId: Option[String], moves: List[JsObject])(using ctx: Context) =
+  def analysis(gameId: Option[String], moves: List[JsObject], fen: Option[String], engine: Boolean)(using ctx: Context) =
     Page(s"${trans.site.analysis.txt()} • Gliński’s Hexagonal Chess")
       .css("analyse.free", "analyse.hex")
       .js(Esm("analyse.hex"))
@@ -103,11 +103,14 @@ object hexRound:
         main(
           cls := "analyse hex-analysis",
           id := "hex-analysis",
-          attr("data-moves") := Json.stringify(Json.toJson(moves))
+          attr("data-moves") := Json.stringify(Json.toJson(moves)),
+          attr("data-fen") := fen.getOrElse(""),
+          attr("data-engine") := engine.toString
         )(
           div(cls := "analyse__board main-board", id := "hex-analysis-board"),
           div(id := "hex-analysis-controls"),
           st.section(cls := "analyse__tools")(
+            div(id := "hex-analysis-engine"),
             div(id := "hex-analysis-promotion", cls := "hex-analysis__promotion", attr("hidden") := "")(
               label(
                 "Promote to ",
@@ -122,6 +125,17 @@ object hexRound:
               button(tpe := "button", cls := "fbt", id := "hex-analysis-cancel")(trans.site.cancel())
             ),
             div(id := "hex-analysis-moves")
+          ),
+          div(cls := "analyse__underboard")(
+            form(cls := "copyables hex-analysis__fen", id := "hex-analysis-fen-form", action := "/hex/analysis")(
+              div(cls := "pair")(
+                label(cls := "name", `for` := "hex-analysis-fen")("FEN"),
+                input(cls := "copyable", id := "hex-analysis-fen", name := "fen", spellcheck := false,
+                  autocomplete := "off", maxlength := 256, value := fen.getOrElse("")),
+                button(cls := "button button-thin", tpe := "submit")("Load FEN")
+              ),
+              p(id := "hex-analysis-fen-error", attr("role") := "alert")
+            )
           ),
           st.aside(cls := "analyse__side")(
             views.analyse.ui.variantSelector(None, includeHex = true),

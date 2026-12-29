@@ -6,8 +6,8 @@ import play.api.libs.json.*
 import play.api.mvc.{ AnyContent, RequestHeader, Result }
 import play.api.routing.Router
 
-import lila.app.{ *, given }
-import lila.app.hex.Glinski
+import lila.app.*
+import lila.app.hex.{ Glinski, HexFen, LecotEngine }
 import lila.core.config.CollName
 import lila.db.dsl.*
 
@@ -16,6 +16,10 @@ final class HexRound(env: Env) extends LilaController(env):
   import Glinski.given
 
   private lazy val games = env.mongo.mainDb(CollName("local_hex_game"))
+  private lazy val engine = LecotEngine(
+    env.getFile.exec(env.config.getOptional[String]("hex.local.engine.path")
+      .getOrElse("target/hex-engine/hex_chess_engine")).toPath
+  )(using env.executor, env.system.scheduler)
 
   private object Route:
     def unapply(request: RequestHeader): Some[(String, String)] = Some(request.method -> request.path)
@@ -35,6 +39,7 @@ final class HexRound(env: Env) extends LilaController(env):
     case Route("GET", "/hex") => index
     case Route("GET", "/hex/analysis") => freeAnalysis
     case Route("POST", "/hex/analysis") => analysePosition
+    case Route("POST", "/hex/analysis/engine") => engineAnalysis
     case Route("GET", gameAnalysisPath(id)) => gameAnalysis(id)
     case Route("POST", "/hex/games") => create
     case Route("GET", gamePath(id)) => game(id)
@@ -62,42 +67,69 @@ final class HexRound(env: Env) extends LilaController(env):
       case None => fuccess(NotFound)
 
   private def freeAnalysis = Open:
-    Ok.page(views.hexRound.analysis(None, Nil))
+    Ok.page(views.hexRound.analysis(None, Nil, get("fen"), engine.available))
 
   private def gameAnalysis(id: String) = Open:
     games.find(bid(id)).one[Bdoc].flatMap:
       case Some(doc) if doc.getAsOpt[Boolean]("joined").contains(true) =>
-        Ok.page(views.hexRound.analysis(Some(id), moveRecords(doc)))
+        Ok.page(views.hexRound.analysis(Some(id), moveRecords(doc), None, engine.available))
       case _ => fuccess(NotFound)
 
   private def analysePosition = OpenBodyOf(parse.json(256_000)):
     val json = summon[BodyContext[JsValue]].body.body
     val request = for
       line <- (json \ "line").asOpt[List[Glinski.Move]]
-      if line.size <= 2048
       move <- (json \ "move").validateOpt[Glinski.Move].asOpt
-    yield (line, move)
+      if line.size + move.size <= 2048
+      fen <- (json \ "fen").validateOpt[String].asOpt
+    yield (line, move, fen)
     request match
       case None => fuccess(BadRequest("Invalid analysis line"))
-      case Some((line, move)) =>
-        val before = line.foldLeft(Option(Glinski.initial)) { (position, ply) =>
-          position.flatMap(Glinski.play(_, ply))
-        }
-        val step = before.flatMap { position =>
-          move.fold(Option(position -> Option.empty[JsObject])) { played =>
-            Glinski.play(position, played).map(_ -> Some(Glinski.recordedMove(position, played)))
-          }
-        }
-        fuccess(step.fold(BadRequest("Illegal move in analysis line")) { (position, recorded) =>
-          val destinations = Glinski.destinations(position)
-          noStore(Ok(Json.obj(
-            "position" -> position,
-            "destinations" -> destinations,
-            "status" -> boardResult(position, destinations),
-            "check" -> Glinski.inCheck(position, position.turn),
-            "move" -> recorded
-          )))
-        })
+      case Some((line, move, fen)) =>
+        fen.fold(Option(HexFen.initial))(HexFen.read) match
+          case None => fuccess(BadRequest("Invalid Gliński FEN"))
+          case Some(initial) =>
+            val before = line.foldLeft(Option(initial)) { (state, ply) =>
+              state.flatMap(_.play(ply))
+            }
+            val step = before.flatMap { state =>
+              move.fold(Option(state -> Option.empty[JsObject])) { played =>
+                state.play(played).map(_ -> Some(Glinski.recordedMove(state.position, played)))
+              }
+            }
+            fuccess(step.fold(BadRequest("Illegal move in analysis line")) { (state, recorded) =>
+              val position = state.position
+              val destinations = Glinski.destinations(position)
+              noStore(Ok(Json.obj(
+                "position" -> position,
+                "fen" -> state.fen,
+                "ply" -> state.ply,
+                "destinations" -> destinations,
+                "status" -> boardResult(position, destinations),
+                "check" -> Glinski.inCheck(position, position.turn),
+                "move" -> recorded
+              )))
+            })
+
+  private def engineAnalysis = OpenBodyOf(parse.json(4096)):
+    val json = summon[BodyContext[JsValue]].body.body
+    (json \ "fen").asOpt[String].flatMap(HexFen.read) match
+      case None => fuccess(BadRequest("Invalid Gliński FEN"))
+      case Some(state) if Glinski.destinations(state.position).isEmpty =>
+        fuccess(UnprocessableEntity("This position has no legal moves."))
+      case Some(state) =>
+        engine.analyse(state).map:
+          case Right(evaluation) =>
+            noStore(Ok(Json.obj(
+              "move" -> Glinski.recordedMove(state.position, evaluation.move),
+              "cp" -> evaluation.cp,
+              "depth" -> evaluation.depth,
+              "nodes" -> evaluation.nodes
+            )))
+          case Left(LecotEngine.Failure.Busy) => TooManyRequests("The engine is busy. Try again.")
+          case Left(LecotEngine.Failure.Unavailable) => ServiceUnavailable("Lecot’s engine is unavailable.")
+          case Left(LecotEngine.Failure.NoSuggestion) =>
+            UnprocessableEntity("Lecot’s engine did not return a legal suggestion for this position.")
 
   private def create = OpenBody:
     val json = reqBody.body match

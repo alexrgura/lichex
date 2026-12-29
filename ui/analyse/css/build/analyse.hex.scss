@@ -23,6 +23,37 @@
     margin-top: $block-gap;
   }
 
+  &__fen {
+    .copyable {
+      min-width: 0;
+    }
+
+    button {
+      flex: 0 0 auto;
+    }
+
+    [role='alert'] {
+      color: $c-bad;
+      margin: 0.4em 0 0;
+
+      &:empty {
+        display: none;
+      }
+    }
+  }
+
+  &__engine {
+    .ceval .fbt {
+      padding-inline: 0.65rem;
+    }
+
+    button.pv {
+      border: 0;
+      background: transparent;
+      width: 100%;
+    }
+  }
+
   &__turn {
     @extend %visually-hidden;
   }
