@@ -34,7 +34,6 @@ export const cells: readonly Cell[] = Array.from({ length: 11 }, (_, q) =>
 ).flat().filter(contains);
 
 const firstQ = (r: number) => Math.max(-radius, -radius - r);
-const lastQ = (r: number) => Math.min(radius, radius - r);
 const rankOf = ({ q, r }: Cell) => q - firstQ(r) + 1;
 
 export function glinskiCoordinate(key: CellKey): string {
@@ -88,19 +87,23 @@ function drawCoordinates(group: SVGGElement, orientation: Color): void {
     group.append(element);
   }
 
+  const sign = orientation === 'white' ? 1 : -1;
+  const fileBaseline = (radius + 0.5) * width + 12;
   for (let r = -radius; r <= radius; r++) {
-    const q = orientation === 'white' ? firstQ(r) : lastQ(r);
-    const { x, y } = project({ q, r }, orientation);
-    label('file', files[r + radius], x, y + width / 2 + 10);
+    const { x } = project({ q: 0, r }, orientation);
+    label('file', files[r + radius], x, fileBaseline);
   }
 
   for (let rank = 1; rank <= radius * 2 + 1; rank++) {
-    // Ranks are numbered from White's end of each file. Pick their outermost cell on the viewer's right.
+    // The longest ranks reach the outer files. Above rank six the endpoints
+    // follow the diagonal, so place the labels toward the open corners.
     const edge = Math.min(radius, radius * 2 + 1 - rank);
-    const r = orientation === 'white' ? edge : -edge;
-    const q = firstQ(r) + rank - 1;
-    const { x, y } = project({ q, r }, orientation);
-    label('rank', String(rank), x + size + 10, y);
+    for (const side of [-1, 1]) {
+      const r = side * sign * edge;
+      const q = firstQ(r) + rank - 1;
+      const { x, y } = project({ q, r }, orientation);
+      label('rank', String(rank), x + side * (size + 10), y - sign * width / 4);
+    }
   }
 }
 
