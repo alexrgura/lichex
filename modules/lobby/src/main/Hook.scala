@@ -46,13 +46,8 @@ case class Hook(
 
   lazy val manualRatingRange = isAuth.so(ratingRange.ifNotDefault)
 
-  private def nonWideRatingRange =
-    val r = rating | lila.rating.Glicko.default.intRating
-    manualRatingRange.filter:
-      _ != RatingRange(r - IntRating(500), r + IntRating(500))
-
   lazy val ratingRangeOrDefault: RatingRange =
-    nonWideRatingRange.orElse(rating.map(lila.rating.RatingRange.defaultFor)).getOrElse(RatingRange.default)
+    manualRatingRange.orElse(rating.map(lila.rating.RatingRange.defaultFor)).getOrElse(RatingRange.default)
 
   def userId = user.map(_.id)
   def username = user.fold(UserName.anonymous)(_.username)

@@ -11,7 +11,7 @@ import { alert, type Dialog } from 'lib/view';
 import * as xhr from 'lib/xhr';
 
 import type LobbyController from './ctrl';
-import type { ForceSetupOptions, GameMode, GameType, PoolMember, SetupStore, SetupVariant } from './interfaces';
+import type { ForceSetupOptions, GameMode, GameType, SetupStore, SetupVariant } from './interfaces';
 import setupModal from './view/setup/modal';
 
 const getPerf = (variant: SetupVariant, tc: TimeControl): Perf =>
@@ -272,22 +272,6 @@ export default class SetupController {
     return rating ? `${Math.max(100, rating + this.ratingMin())}-${rating + this.ratingMax()}` : '';
   };
 
-  hookToPoolMember = (color: ColorChoice): PoolMember | null => {
-    const valid =
-      color === 'random' &&
-      this.gameType === 'hook' &&
-      this.variant() === 'standard' &&
-      this.gameMode() === 'rated' &&
-      this.timeControl.isRealTime();
-    const id = this.timeControl.clockStr();
-    return valid && this.root.pools.some(p => p.id === id)
-      ? {
-          id,
-          range: this.ratingRange(),
-        }
-      : null;
-  };
-
   propsToFormData = (color: ColorChoice) =>
     xhr.form({
       variant: this.variant() === 'glinski' ? 1 : variants.findIndex(v => v === this.variant()) + 1,
@@ -355,13 +339,6 @@ export default class SetupController {
       }
       return;
     }
-    const poolMember = this.hookToPoolMember(color);
-    if (poolMember) {
-      this.root.enterPool(poolMember);
-      this.dialog?.close();
-      return;
-    }
-
     if (this.gameType === 'hook') this.root.setTab(this.timeControl.isRealTime() ? 'real_time' : 'seeks');
     this.loading = true;
     this.dialog?.redraw();
