@@ -46,10 +46,8 @@ final class UserAnalysis(
         orientation,
         owner = false
       )
-      extraVariants = Option.when(env.config.getOptional[Boolean]("hex.local.enabled").contains(true))(
-        "Gliński’s Hexagonal Chess" -> "/hex/analysis"
-      ).toList
-      page <- renderPage(views.analyse.ui.userAnalysis(data, pov, chess960PositionNum, extraVariants = extraVariants))
+      includeHex = env.config.getOptional[Boolean]("hex.local.enabled").contains(true)
+      page <- renderPage(views.analyse.ui.userAnalysis(data, pov, chess960PositionNum, includeHex = includeHex))
     yield Ok(page)
       .withCanonical(routes.UserAnalysis.index)
       .enforceCrossSiteIsolation

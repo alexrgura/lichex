@@ -14,13 +14,30 @@ final class AnalyseUi(helpers: Helpers)(val endpoints: AnalyseEndpoints):
   def miniSpan(fen: Fen.Board, color: Color = chess.White, lastMove: Option[Uci] = None) =
     chessgroundMini(fen, color, lastMove)(span)
 
+  def variantSelector(variant: Option[Variant], includeHex: Boolean)(using Context): Tag =
+    val hexName = "Gliński’s Hexagonal Chess"
+    lila.ui.bits.mselect(
+      "analyse-variant",
+      span(cls := "text", dataIcon := variant.fold(Icon.Swords)(iconByVariant))(
+        variant.fold[Frag](hexName)(_.variantTrans())
+      ),
+      Variant.list.all.filter(FromPosition != _).map { v =>
+        a(
+          dataIcon := iconByVariant(v),
+          cls := variant.contains(v).option("current"),
+          href := routes.UserAnalysis.parseArg(v.key.value)
+        )(v.variantTrans())
+      } ++ includeHex.option:
+        a(dataIcon := Icon.Swords, cls := variant.isEmpty.option("current"), href := "/hex/analysis")(hexName)
+    )
+
   def userAnalysis(
       data: JsObject,
       pov: Pov,
       chess960PositionNum: Option[Int] = None,
       withForecast: Boolean = false,
       inlinePgn: Option[String] = None,
-      extraVariants: Seq[(String, String)] = Nil
+      includeHex: Boolean = false
   )(using ctx: Context): Page =
     val hasWiki = pov.game.synthetic && pov.game.variant.standard
     Page(trans.site.analysis.txt())
@@ -59,23 +76,7 @@ final class AnalyseUi(helpers: Helpers)(val endpoints: AnalyseEndpoints):
         )(
           pov.game.synthetic.option(
             st.aside(cls := "analyse__side")(
-              lila.ui.bits.mselect(
-                "analyse-variant",
-                span(cls := "text", dataIcon := iconByVariant(pov.game.variant))(
-                  pov.game.variant.variantTrans()
-                ),
-                Variant.list.all
-                  .filter(FromPosition != _)
-                  .map { v =>
-                    a(
-                      dataIcon := iconByVariant(v),
-                      cls := (pov.game.variant == v).option("current"),
-                      href := routes.UserAnalysis.parseArg(v.key.value)
-                    )(v.variantTrans())
-                  } ++ extraVariants.map { (name, url) =>
-                  a(dataIcon := Icon.Swords, href := url)(name)
-                }
-              ),
+              variantSelector(Some(pov.game.variant), includeHex),
               pov.game.variant.chess960.option(chess960selector(chess960PositionNum)),
               hasWiki.option:
                 fieldset(cls := "analyse__wiki empty toggle-box toggle-box--toggle", id := "wikibook-field")(

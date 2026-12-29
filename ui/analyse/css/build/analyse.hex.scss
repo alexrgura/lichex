@@ -1,0 +1,29 @@
+@use '../../../lib/src/hexBoard/board.css';
+@import '../../../lib/css/plugin';
+
+.hex-analysis {
+  .analyse__board {
+    position: relative;
+    aspect-ratio: 1;
+
+    .hex-board {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+  }
+
+  &__promotion {
+    padding: 0.5rem;
+    text-align: center;
+  }
+
+  &__back {
+    margin-top: $block-gap;
+  }
+
+  &__turn {
+    @extend %visually-hidden;
+  }
+}

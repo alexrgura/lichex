@@ -95,8 +95,9 @@ object hexRound:
 
   def analysis(gameId: Option[String], moves: List[JsObject])(using ctx: Context) =
     Page(s"${trans.site.analysis.txt()} • Gliński’s Hexagonal Chess")
-      .css("analyse.free", "bits.hexAnalysis")
-      .js(Esm("bits.hexAnalysis"))
+      .css("analyse.free", "analyse.hex")
+      .js(Esm("analyse.hex"))
+      .i18n(_.study)
       .flag(_.noRobots)
       .flag(_.zoom):
         main(
@@ -105,10 +106,8 @@ object hexRound:
           attr("data-moves") := Json.stringify(Json.toJson(moves))
         )(
           div(cls := "analyse__board main-board", id := "hex-analysis-board"),
-          div(cls := "analyse__controls analyse-controls", id := "hex-analysis-controls")(div()),
+          div(id := "hex-analysis-controls"),
           st.section(cls := "analyse__tools")(
-            h1(cls := "hex-analysis__title")(trans.site.analysis(), " • Gliński’s Hexagonal Chess"),
-            p(id := "hex-analysis-status", attr("role") := "status"),
             div(id := "hex-analysis-promotion", cls := "hex-analysis__promotion", attr("hidden") := "")(
               label(
                 "Promote to ",
@@ -122,12 +121,13 @@ object hexRound:
               button(tpe := "button", cls := "button", id := "hex-analysis-promote")("Promote"),
               button(tpe := "button", cls := "fbt", id := "hex-analysis-cancel")(trans.site.cancel())
             ),
-            div(cls := "analyse__moves", id := "hex-analysis-moves")(div())
+            div(id := "hex-analysis-moves")
           ),
           st.aside(cls := "analyse__side")(
-            gameId.fold[Frag](
-              a(cls := "button button-metal", href := routes.UserAnalysis.index)(trans.variant.standard())
-            )(id => a(cls := "button button-metal", href := s"/hex/game/$id")("Back to game"))
+            views.analyse.ui.variantSelector(None, includeHex = true),
+            gameId.map(id =>
+              a(cls := "button button-metal hex-analysis__back", href := s"/hex/game/$id")("Back to game")
+            )
           )
         )
 

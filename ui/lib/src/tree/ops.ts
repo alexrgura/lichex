@@ -88,7 +88,11 @@ export function merge(n1: TreeNodeLite, n2: TreeNodeLite): void {
   });
 }
 
-export const hasBranching = (node: TreeNodeLite, maxDepth: number): boolean =>
+interface Branch {
+  children: Branch[];
+}
+
+export const hasBranching = (node: Branch, maxDepth: number): boolean =>
   maxDepth <= 0 || !!node.children[1] || (!!node.children[0] && hasBranching(node.children[0], maxDepth - 1));
 
 export const mainlineNodeList = <T extends TreeNodeBase>(from: T): T[] =>

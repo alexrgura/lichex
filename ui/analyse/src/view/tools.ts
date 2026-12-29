@@ -13,6 +13,7 @@ import type * as studyDeps from '@/study/studyDeps';
 import { addChapterId, renderResult, type ViewContext } from '@/view/components';
 
 import { view as actionMenu } from './actionMenu';
+import { renderAnalysisMoveList } from './moveList';
 
 export function renderTools({ ctrl, deps, concealOf, allowVideo }: ViewContext, embeddedVideo?: LooseVNode) {
   const showCeval = ctrl.isCevalAllowed() && ctrl.showCeval();
@@ -34,9 +35,8 @@ export function renderTools({ ctrl, deps, concealOf, allowVideo }: ViewContext, 
 }
 
 const renderMoveList = (ctrl: AnalyseCtrl, deps?: typeof studyDeps, concealOf?: ConcealOf): VNode =>
-  hl(
-    'div.analyse__moves.areplay',
-    { hook: ctrl.treeView.hook() },
+  renderAnalysisMoveList(
+    ctrl.treeView.hook(),
     ctrl.study?.hideMoves()
       ? []
       : [

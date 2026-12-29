@@ -1,4 +1,3 @@
-import { roundAction } from 'lib/game/view/roundAction';
 import { mountHexBoard, type CellKey, type Color, type Move, type Role } from 'lib/hexBoard/board';
 import {
   boardCoordinates,
@@ -9,9 +8,14 @@ import {
   type RecordedMove,
   type RoundPosition,
 } from 'lib/hexBoard/game';
-import { licon, type LiconValue } from 'lib/licon';
-import { bind, hl, mountApp, type VNode } from 'lib/view';
+import { licon } from 'lib/licon';
+import { hl, mountApp } from 'lib/view';
 import { json, jsonHeader, xhrHeader } from 'lib/xhr';
+
+import { SettingsCtrl } from './settingsCtrl';
+import { MoveTreeInteraction, renderMoveTree } from './treeView/treeView';
+import { renderReplayControls, type ReplayJump } from './view/controls';
+import { renderAnalysisMoveList } from './view/moveList';
 
 interface AnalysisPosition {
   position: RoundPosition;
@@ -22,7 +26,9 @@ interface AnalysisPosition {
 }
 
 interface AnalysisNode {
-  id: number;
+  id: string;
+  path: string;
+  san?: string;
   ply: number;
   parent?: AnalysisNode;
   move?: RecordedMove;
@@ -53,18 +59,23 @@ function loadPosition(node: AnalysisNode, move?: RecordedMove): Promise<Analysis
 }
 
 function setup(root: HTMLElement): void {
-  const mainline: AnalysisNode[] = [{ id: 0, ply: 0, children: [] }];
+  const start: AnalysisNode = { id: '', path: '', ply: 0, children: [] };
+  const mainline = [start];
+  const nodes = new Map([[start.path, start]]);
+  const settings = new SettingsCtrl(() => redrawMoves());
   let nextId = 1;
   function addChild(parent: AnalysisNode, move: RecordedMove): AnalysisNode {
-    const child = { id: nextId++, ply: parent.ply + 1, parent, move, children: [] };
+    const id = `${nextId++}/`;
+    const path = parent.path + id;
+    const child = { id, path, ply: parent.ply + 1, parent, move, san: moveNotation(move), children: [] };
     parent.children.push(child);
+    nodes.set(path, child);
     return child;
   }
 
   for (const move of JSON.parse(root.dataset.moves ?? '[]') as RecordedMove[]) {
     mainline.push(addChild(mainline[mainline.length - 1], move));
   }
-  const start = mainline[0];
   const ply = /^#\d+$/.test(location.hash) ? Number(location.hash.slice(1)) : mainline.length - 1;
   let current = mainline[Math.min(ply, mainline.length - 1)];
   let orientation: Color = new URLSearchParams(location.search).get('color') === 'black' ? 'black' : 'white';
@@ -72,8 +83,8 @@ function setup(root: HTMLElement): void {
   let pendingPromotion: Move | undefined;
   const promotion = root.querySelector<HTMLElement>('#hex-analysis-promotion')!;
   const piece = root.querySelector<HTMLSelectElement>('#hex-analysis-piece')!;
-  const status = root.querySelector<HTMLElement>('#hex-analysis-status')!;
-  const moveList = root.querySelector<HTMLElement>('#hex-analysis-moves')!;
+  let status = '';
+  let showStatus = false;
   const board = mountHexBoard(
     root.querySelector<HTMLElement>('#hex-analysis-board')!,
     { pieces: new Map(), destinations: new Map() },
@@ -94,91 +105,82 @@ function setup(root: HTMLElement): void {
   };
 
   const redrawControls = mountApp({
-    el: root.querySelector('#hex-analysis-controls > div')!,
+    el: root.querySelector('#hex-analysis-controls')!,
     makeCtrl: redraw => redraw,
-    view: () => {
-      const jump = (key: keyof typeof controls, icon: LiconValue, label: string) =>
-        roundAction(
-          key,
-          icon,
-          label,
-          () => !busy && !!controls[key]() && controls[key]() !== current,
-          () => void select(controls[key]()),
-          site.blindMode,
-        );
-      return hl('div.jumps', [
-        jump('first', licon.JumpFirst, 'First position'),
-        jump('prev', licon.LessThan, 'Previous move'),
-        jump('next', licon.GreaterThan, 'Next move'),
-        jump('last', licon.JumpLast, 'Last move'),
-        roundAction(
-          'flip',
-          licon.Switch,
-          i18n.site.flipBoard,
-          () => true,
-          () => {
-            orientation = orientation === 'white' ? 'black' : 'white';
-            board.setOrientation(orientation);
-          },
-          site.blindMode,
-        ),
-      ]);
-    },
-  });
-
-  function renderBranch(first: AnalysisNode, isVariation = false): VNode[] {
-    const moves: VNode[] = [];
-    for (let node: AnalysisNode | undefined = first; node; node = node.children[0]) {
-      const step = node;
-      const number = `${Math.ceil(step.ply / 2)}${step.ply % 2 ? '.' : '…'}`;
-      moves.push(
-        hl(
-          'button.hex-analysis__move',
-          {
-            key: step.id,
-            class: { active: step === current },
-            attrs: { type: 'button', 'aria-current': step === current ? 'step' : 'false' },
-            hook: bind('click', () => void select(step)),
-          },
-          [hl('span', number), hl('b', moveNotation(step.move!))],
-        ),
-      );
-      // Show sibling variations next to the move they replace, with their own continuations.
-      if (!isVariation || node !== first) {
-        for (const alternate of node.parent!.children.slice(1)) {
-          moves.push(
-            hl(
-              'div.hex-analysis__variation',
-              { key: `variation-${alternate.id}` },
-              renderBranch(alternate, true),
-            ),
-          );
-        }
-      }
-    }
-    return moves;
-  }
-
-  const redrawMoves = mountApp({
-    el: moveList.firstElementChild!,
-    makeCtrl: redraw => redraw,
-    view: () =>
-      hl(
-        'div.hex-analysis__tree',
+    view: redraw =>
+      renderReplayControls(
         {
-          attrs: { 'aria-label': 'Moves and variations' },
+          canJump: {
+            first: !busy && current !== start,
+            prev: !busy && !!current.parent,
+            next: !busy && !!forward(current),
+            last: !busy && current !== endOfLine(),
+          },
+          jump: action => {
+            if (!busy) void select(controls[action]());
+          },
+          onAction: action => {
+            if (action === 'flip') {
+              orientation = orientation === 'white' ? 'black' : 'white';
+              board.setOrientation(orientation);
+            }
+          },
+          redraw,
         },
-        start.children[0] ? renderBranch(start.children[0]) : [],
+        hl('button.fbt', {
+          attrs: {
+            type: 'button',
+            title: i18n.site.flipBoard,
+            'aria-label': i18n.site.flipBoard,
+            'data-act': 'flip',
+            'data-icon': licon.Switch,
+          },
+        }),
       ),
   });
 
-  function show(node: AnalysisNode, data: AnalysisPosition): void {
+  const tree = new MoveTreeInteraction({
+    path: () => current.path,
+    jump: path => void select(nodes.get(path), false),
+    redraw: () => redrawMoves(),
+    keyboard: true,
+  });
+
+  const redrawMoves = mountApp({
+    el: root.querySelector('#hex-analysis-moves')!,
+    makeCtrl: redraw => redraw,
+    view: () =>
+      renderAnalysisMoveList(tree.hook(), [
+        hl('div', [
+          renderMoveTree(
+            {
+              root: start,
+              path: current.path,
+              keyboard: true,
+              visibleChildren: node => node.children,
+            },
+            settings.inline ? 'inline' : 'column',
+          ),
+          hl(
+            'p#hex-analysis-status.status',
+            {
+              class: { 'hex-analysis__turn': !showStatus },
+              attrs: { role: 'status' },
+            },
+            status,
+          ),
+        ]),
+      ]),
+  });
+
+  function show(node: AnalysisNode, data: AnalysisPosition, scroll = true): void {
     node.data = data;
     current = node;
     for (let child = node; child.parent; child = child.parent) child.parent.preferred = child;
     board.setPosition(boardPosition(data.position, data.destinations));
     const turn = data.position.turn === 'white' ? i18n.site.whitePlays : i18n.site.blackPlays;
-    status.textContent =
+    showStatus = data.status !== 'playing' || data.check;
+    status =
       data.status === 'checkmate'
         ? i18n.site.checkmate
         : data.status === 'stalemate'
@@ -186,14 +188,14 @@ function setup(root: HTMLElement): void {
           : data.check
             ? `${turn} • Check`
             : turn;
+    if (scroll) tree.requestAutoScroll('instant');
     redrawMoves();
-    const active = moveList.querySelector<HTMLElement>('.active');
-    if (
-      active &&
-      (active.offsetTop < moveList.scrollTop ||
-        active.offsetTop + active.offsetHeight > moveList.scrollTop + moveList.clientHeight)
-    )
-      moveList.scrollTop = active.offsetTop - moveList.clientHeight / 2;
+  }
+
+  function showError(message: string): void {
+    status = message;
+    showStatus = true;
+    redrawMoves();
   }
 
   function closePromotion(): void {
@@ -201,20 +203,20 @@ function setup(root: HTMLElement): void {
     promotion.hidden = true;
   }
 
-  async function select(node?: AnalysisNode): Promise<void> {
+  async function select(node?: AnalysisNode, scroll = true): Promise<void> {
     if (busy || !node) return;
     closePromotion();
     if (node.data) {
-      show(node, node.data);
+      show(node, node.data, scroll);
       redrawControls();
       return;
     }
     busy = true;
     redrawControls();
     try {
-      show(node, await loadPosition(node));
+      show(node, await loadPosition(node), scroll);
     } catch {
-      status.textContent = 'Could not load that position. Try again.';
+      showError('Could not load that position. Try again.');
     } finally {
       busy = false;
       redrawControls();
@@ -239,7 +241,7 @@ function setup(root: HTMLElement): void {
       const next = await loadPosition(current, move);
       if (next.move) show(addChild(current, next.move), next);
     } catch {
-      status.textContent = 'Could not play that move.';
+      showError('Could not play that move.');
     } finally {
       busy = false;
       redrawControls();
@@ -250,11 +252,27 @@ function setup(root: HTMLElement): void {
     if (pendingPromotion) void play({ ...pendingPromotion, promotion: piece.value as Role });
   });
   root.querySelector('#hex-analysis-cancel')!.addEventListener('click', closePromotion);
-  root.addEventListener('keydown', event => {
-    if (event.defaultPrevented || (event.target as Element).closest('select')) return;
-    const key = ({ ArrowLeft: 'prev', ArrowRight: 'next', Home: 'first', End: 'last' } as const)[
-      event.key as 'ArrowLeft' | 'ArrowRight' | 'Home' | 'End'
-    ];
+  const replayKeys: Partial<Record<string, ReplayJump>> = {
+    ArrowLeft: 'prev',
+    ArrowRight: 'next',
+    Home: 'first',
+    End: 'last',
+  };
+  document.addEventListener('keydown', event => {
+    if (
+      event.defaultPrevented ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable]'))
+    )
+      return;
+    if (event.shiftKey && event.key.toLowerCase() === 'i') {
+      event.preventDefault();
+      settings.set('inline', !settings.inline);
+      return;
+    }
+    const key = replayKeys[event.key];
     if (!key) return;
     event.preventDefault();
     void select(controls[key]());

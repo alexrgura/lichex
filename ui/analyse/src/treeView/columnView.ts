@@ -1,43 +1,44 @@
-import type { TreeNode } from 'lib/tree/types';
 import { type LooseVNodes, hl, type VNode } from 'lib/view';
 
-import type AnalyseCtrl from '@/ctrl';
-import type { ConcealOf } from '@/interfaces';
 import { renderIndex } from '@/view/components';
 
 import { InlineView, type Args } from './inlineView';
+import type { MoveTreeConceal, MoveTreeNode, MoveTreeViewModel } from './viewModel';
 
-export function renderColumnView(ctrl: AnalyseCtrl, concealOf: ConcealOf = () => () => null): VNode {
-  const renderer = new ColumnView(ctrl, concealOf);
-  const node = ctrl.tree.root;
+export function renderColumnView<N extends MoveTreeNode>(
+  model: MoveTreeViewModel<N>,
+  conceal: MoveTreeConceal<N> = () => null,
+): VNode {
+  const renderer = new ColumnView(model, conceal);
+  const node = model.root;
   const commentTags = renderer.commentNodes(node, node.comments);
   const blackStarts = (node.ply & 1) === 1;
-  return hl('div.tview2.tview2-column', { class: { hidden: ctrl.treeView.hidden } }, [
+  return hl('div.tview2.tview2-column', { class: { hidden: !!model.hidden } }, [
     commentTags.length > 0 && hl('interrupt', commentTags),
     blackStarts && [renderIndex(node.ply, false), hl('move.empty', '...')],
-    renderer.renderNodes(ctrl.visibleChildren(node), {
+    renderer.renderNodes(model.visibleChildren(node), {
       parentPath: '',
-      parentDisclose: ctrl.idbTree.discloseOf(node, true),
+      parentDisclose: model.discloseOf?.(node, true),
       parentNode: node,
       isMainline: true,
     }),
   ]);
 }
 
-class ColumnView extends InlineView {
+class ColumnView<N extends MoveTreeNode> extends InlineView<N> {
   override readonly inline: boolean = false;
   constructor(
-    ctrl: AnalyseCtrl,
-    readonly concealOf: ConcealOf,
+    model: MoveTreeViewModel<N>,
+    readonly conceal: MoveTreeConceal<N>,
   ) {
-    super(ctrl);
+    super(model);
   }
 
-  renderNodes([child, ...siblings]: TreeNode[], opts: Args): LooseVNodes {
+  renderNodes([child, ...siblings]: N[], opts: Args<N>): LooseVNodes {
     if (!child) return undefined;
     const { parentPath, parentDisclose } = opts;
     const childPath = parentPath + child.id;
-    const conceal = opts.conceal ?? this.concealOf(true)(childPath, child);
+    const conceal = opts.conceal ?? this.conceal(childPath, child);
     if (conceal === 'hide') return undefined;
     const emptyMove = () => hl('move.empty', { class: { conceal: conceal === 'conceal' } }, '...');
     const isWhite = child.ply % 2 === 1;
@@ -61,10 +62,10 @@ class ColumnView extends InlineView {
               ]),
               isWhite && child.children.length > 0 && [renderIndex(child.ply, false), emptyMove()],
             ],
-          this.renderNodes(this.ctrl.visibleChildren(child), {
+          this.renderNodes(this.model.visibleChildren(child), {
             parentPath: childPath,
             parentNode: child,
-            parentDisclose: this.ctrl.idbTree.discloseOf(child, true),
+            parentDisclose: this.model.discloseOf?.(child, true),
             isMainline: true,
           }),
         ];

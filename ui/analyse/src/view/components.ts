@@ -282,7 +282,7 @@ export const renderIndex = (ply: Ply, withDots: boolean): VNode =>
   h('index', plyToTurn(ply) + (withDots ? (ply % 2 === 1 ? '.' : '...') : ''));
 
 export function renderMoveNodes(
-  node: TreeNode,
+  node: Pick<TreeNode, 'san' | 'ceval' | 'eval' | 'glyphs' | 'shapes'>,
   withEval: boolean,
   withGlyphs: boolean,
   ev?: ClientEval | ServerEval | false,

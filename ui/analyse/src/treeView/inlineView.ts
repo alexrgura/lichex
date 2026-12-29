@@ -1,53 +1,49 @@
-import type { Classes } from 'snabbdom';
+import type { Attrs, Classes } from 'snabbdom';
 
 import { isSafari } from 'lib/device';
-import { playable } from 'lib/game';
 import { enrichText, innerHTML } from 'lib/richText';
 import { ops as treeOps, path as treePath } from 'lib/tree/tree';
-import type { TreeComment, TreeNode, TreePath } from 'lib/tree/types';
+import type { TreeComment, TreePath } from 'lib/tree/types';
 import { type VNode, type LooseVNodes, hl } from 'lib/view';
 
-import type AnalyseCtrl from '@/ctrl';
 import type { DiscloseState } from '@/idbTree';
 import type { Conceal } from '@/interfaces';
 import { authorText } from '@/study/studyComments';
 import { renderMoveNodes, renderIndex } from '@/view/components';
 
-export function renderInlineView(ctrl: AnalyseCtrl): VNode {
-  const renderer = new InlineView(ctrl);
-  const parentNode = ctrl.tree.root;
-  const parentDisclose = ctrl.idbTree.discloseOf(parentNode, true);
-  return hl(
-    'div.tview2.tview2-inline',
-    { class: { hidden: ctrl.treeView.hidden, anchor: !!parentDisclose } },
-    [
-      renderer.commentNodes(parentNode, parentNode.comments),
-      renderer.renderNodes(ctrl.visibleChildren(parentNode), {
-        parentPath: '',
-        parentNode,
-        parentDisclose,
-        isMainline: true,
-      }),
-    ],
-  );
+import type { MoveTreeNode, MoveTreeViewModel } from './viewModel';
+
+export function renderInlineView<N extends MoveTreeNode>(model: MoveTreeViewModel<N>): VNode {
+  const renderer = new InlineView(model);
+  const parentNode = model.root;
+  const parentDisclose = model.discloseOf?.(parentNode, true);
+  return hl('div.tview2.tview2-inline', { class: { hidden: !!model.hidden, anchor: !!parentDisclose } }, [
+    renderer.commentNodes(parentNode, parentNode.comments),
+    renderer.renderNodes(model.visibleChildren(parentNode), {
+      parentPath: '',
+      parentNode,
+      parentDisclose,
+      isMainline: true,
+    }),
+  ]);
 }
 
-export interface Args {
+export interface Args<N extends MoveTreeNode> {
   isMainline: boolean;
   parentPath: TreePath;
-  parentNode: TreeNode;
+  parentNode: N;
   parentDisclose?: DiscloseState;
   parenthetical?: boolean;
   conceal?: Conceal;
 }
 
-export class InlineView {
+export class InlineView<N extends MoveTreeNode> {
   readonly inline: boolean = true;
   private readonly glyphs = ['good', 'mistake', 'brilliant', 'blunder', 'interesting', 'inaccuracy'];
 
-  constructor(readonly ctrl: AnalyseCtrl) {}
+  constructor(readonly model: MoveTreeViewModel<N>) {}
 
-  renderNodes([child, ...siblings]: TreeNode[], args: Args): LooseVNodes {
+  renderNodes([child, ...siblings]: N[], args: Args<N>): LooseVNodes {
     if (!child) return undefined;
     const { isMainline, parentDisclose } = args;
     return child.forceVariation && isMainline
@@ -59,17 +55,17 @@ export class InlineView {
             this.commentNodes(child, child.comments),
             siblings[0] && hl('interrupt', this.lines(siblings, args)),
           ],
-          this.renderNodes(this.ctrl.visibleChildren(child), this.childArgs(child, args, true)),
+          this.renderNodes(this.model.visibleChildren(child), this.childArgs(child, args, true)),
         ];
   }
 
-  commentNodes(node: TreeNode, comments: TreeComment[] | undefined, classes: Classes = {}): LooseVNodes[] {
-    if (!this.ctrl.showComments || !comments) return [];
+  commentNodes(node: N, comments: TreeComment[] | undefined, classes: Classes = {}): LooseVNodes[] {
+    if (!this.model.showComments || !comments) return [];
     return comments
       .map(comment =>
-        this.ctrl.retro?.hideComputerLine(node) && comment.comp
+        this.model.hideComputerLine?.(node) && comment.comp
           ? hl('comment', i18n.site.learnFromThisMistake)
-          : (!comment.comp || this.ctrl.settings.showMainlineAnalysis) &&
+          : (!comment.comp || this.model.showMainlineAnalysis) &&
             hl(
               'comment',
               {
@@ -91,7 +87,7 @@ export class InlineView {
       .filter(Boolean);
   }
 
-  protected lines(lines: TreeNode[], args: Args): LooseVNodes {
+  protected lines(lines: N[], args: Args<N>): LooseVNodes {
     const { parentDisclose, parentPath, parentNode, isMainline } = args;
     if (!lines.length || parentDisclose === 'collapsed') return undefined;
     const anchor = parentDisclose === 'expanded' && (this.inline || !isMainline);
@@ -107,50 +103,47 @@ export class InlineView {
         ]);
   }
 
-  private sidelineNodes([child, ...siblings]: TreeNode[], args: Args): LooseVNodes {
+  private sidelineNodes([child, ...siblings]: N[], args: Args<N>): LooseVNodes {
     if (!child) return undefined;
     const childArgs = this.childArgs(child, args, false);
-    const children = this.ctrl.visibleChildren(child);
+    const children = this.model.visibleChildren(child);
     const sideline = [
       this.commentNodes(child, child.startingComments, {}),
       this.moveNode(child, args),
       this.commentNodes(child, child.comments),
       args.parenthetical && this.lines(siblings, args),
-      this.ctrl.settings.disclosureMode || children.length < 2 || childArgs.parenthetical
+      this.model.disclosureMode || children.length < 2 || childArgs.parenthetical
         ? this.sidelineNodes(children, childArgs)
         : this.lines(children, childArgs),
       !args.parenthetical && this.lines(siblings, args),
     ];
-    return this.ctrl.settings.disclosureMode && args.parentDisclose === 'expanded'
+    return this.model.disclosureMode && args.parentDisclose === 'expanded'
       ? hl('interrupt', sideline)
       : sideline;
   }
 
-  private childArgs(child: TreeNode, args: Args, isMainline = false) {
+  private childArgs(child: N, args: Args<N>, isMainline = false) {
     return {
       isMainline,
       parentPath: args.parentPath + child.id,
       parentNode: child,
-      parentDisclose: this.ctrl.idbTree.discloseOf(child, false),
+      parentDisclose: this.model.discloseOf?.(child, false),
       parenthetical: this.parenthetical(child),
     };
   }
 
-  private parenthetical(node: TreeNode): boolean {
-    const [, second, third] = this.ctrl.visibleChildren(node);
+  private parenthetical(node: N): boolean {
+    const [, second, third] = this.model.visibleChildren(node);
     return !third && second && !treeOps.hasBranching(second, 6);
   }
 
   protected moveNode(
-    node: TreeNode,
-    { conceal, isMainline, parentPath, parentNode, parentDisclose, parenthetical }: Args,
+    node: N,
+    { conceal, isMainline, parentPath, parentNode, parentDisclose, parenthetical }: Args<N>,
   ): LooseVNodes {
-    const { ctrl } = this;
+    const { model } = this;
     const path = parentPath + node.id;
-    const currentPath =
-      (!ctrl.synthetic && playable(ctrl.data) && ctrl.initialPath) ||
-      ctrl.retro?.current()?.prev.path ||
-      ctrl.study?.data.chapter.relayPath;
+    const { currentPath } = model;
     const withIndex =
       (!isMainline || this.inline) &&
       (node.ply % 2 === 1 ||
@@ -161,33 +154,38 @@ export class InlineView {
       mainline: isMainline && this.inline,
       conceal: conceal === 'conceal',
       hide: conceal === 'hide',
-      active: path === ctrl.path,
+      active: path === model.path,
       current: path === currentPath,
       comp: Boolean(node.comp),
       nongame:
-        !currentPath && !!ctrl.gamePath && treePath.contains(path, ctrl.gamePath) && path !== ctrl.gamePath,
-      'context-menu': path === ctrl.contextMenuPath,
-      'pending-deletion': path.startsWith(ctrl.pendingDeletionPath() || ' '),
-      'pending-copy': ctrl.isPendingCopy(path, isMainline),
+        !currentPath &&
+        !!model.gamePath &&
+        treePath.contains(path, model.gamePath) &&
+        path !== model.gamePath,
+      'context-menu': path === model.contextMenuPath,
+      'pending-deletion': path.startsWith(model.pendingDeletionPath || ' '),
+      'pending-copy': !!model.isPendingCopy?.(path, isMainline),
     };
-    const glyphs = ctrl.visibleGlyphs(node);
-    const liveGlyph = ctrl.liveAnnotate?.get(path);
-    if (liveGlyph && ctrl.settings.showLiveAnnotations && !glyphs.some(g => g.id <= this.glyphs.length))
-      glyphs.push(liveGlyph);
-    if (ctrl.showMoveGlyphs()) {
+    const glyphs = model.visibleGlyphs?.(node) ?? [];
+    const liveGlyph = model.liveGlyph?.(path);
+    if (liveGlyph && !glyphs.some(g => g.id <= this.glyphs.length)) glyphs.push(liveGlyph);
+    if (model.showMoveGlyphs) {
       glyphs
-        ?.map(g => this.glyphs[g.id - 1])
+        .map(g => this.glyphs[g.id - 1])
         .filter(Boolean)
         .forEach(cls => (classes[cls] = true));
     }
-    return hl('move', { attrs: { p: path }, class: classes }, [
+    const attrs: Attrs = model.keyboard
+      ? { p: path, tabindex: 0, role: 'button', 'aria-current': path === model.path ? 'step' : 'false' }
+      : { p: path };
+    return hl('move', { attrs, class: classes }, [
       parentDisclose && this.disclosureBtn(parentNode, parentPath),
       withIndex && renderIndex(node.ply, true),
       renderMoveNodes(
         node,
         isMainline && !this.inline,
-        ctrl.showMoveGlyphs(),
-        ctrl.allowedEval(node) || false,
+        !!model.showMoveGlyphs,
+        model.allowedEval?.(node) || false,
         glyphs,
       ),
     ]);
@@ -196,7 +194,7 @@ export class InlineView {
   protected disclosureConnector(parentPath: TreePath): LooseVNodes {
     const callback = (vnode: VNode) => this.connectToDisclosureBtn(vnode, parentPath);
     return (
-      this.ctrl.settings.disclosureMode &&
+      this.model.disclosureMode &&
       hl(
         'div.disclosure-connector',
         { hook: { insert: callback, update: v => setTimeout(() => callback(v)) } },
@@ -205,13 +203,13 @@ export class InlineView {
     );
   }
 
-  private disclosureBtn(node: TreeNode, path: TreePath): LooseVNodes {
+  private disclosureBtn(node: N, path: TreePath): LooseVNodes {
     return (
-      this.ctrl.settings.disclosureMode &&
+      this.model.disclosureMode &&
       hl('a.disclosure', {
         class: { expanded: !node.collapsed },
         attrs: { 'data-path': path },
-        on: { click: () => this.ctrl.idbTree.setCollapsed(path, !node.collapsed) },
+        on: { click: () => this.model.setCollapsed?.(path, !node.collapsed) },
       })
     );
   }

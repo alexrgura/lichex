@@ -3,35 +3,87 @@ import { renderEval, view as cevalView } from 'lib/ceval';
 import { displayColumns, isTouchDevice } from 'lib/device';
 import { licon, type LiconValue } from 'lib/licon';
 import { addPointerListeners } from 'lib/pointer';
-import { type VNode, type LooseVNode, onInsert, hl } from 'lib/view';
+import { type VNode, type LooseVNode, type LooseVNodes, onInsert, hl } from 'lib/view';
 
 import type AnalyseCtrl from '../ctrl';
 
-type Action = 'first' | 'prev' | 'next' | 'last' | 'opening-explorer' | 'menu' | 'analysis' | 'engine-mode';
+export type ReplayJump = 'first' | 'prev' | 'next' | 'last';
+
+type Action = ReplayJump | 'opening-explorer' | 'menu' | 'analysis' | 'engine-mode' | 'flip';
+
+interface ReplayControls {
+  canJump: Record<ReplayJump, boolean>;
+  jump: (direction: ReplayJump) => void;
+  onAction: (action: Action, target: HTMLElement) => void;
+  redraw: () => void;
+}
 
 type EngineMode = 'ceval' | 'practice' | 'retro';
 
-export function renderControls(ctrl: AnalyseCtrl) {
-  const canJumpPrev = ctrl.path !== '';
-  const canJumpNext = !!ctrl.node.children[0];
+export function renderReplayControls(
+  { canJump, jump, onAction, redraw }: ReplayControls,
+  tools: LooseVNodes,
+): VNode {
+  const actionOf = (event: Event) =>
+    event.target instanceof HTMLElement
+      ? (event.target.closest<HTMLElement>('[data-act]')?.dataset.act as Action | undefined)
+      : undefined;
+  const clickControl = (event: MouseEvent) => {
+    const action = actionOf(event);
+    if (!action) return;
+    if (action === 'first' || action === 'prev' || action === 'next' || action === 'last') jump(action);
+    else onAction(action, event.target as HTMLElement);
+    blurIfPrimaryClick(event);
+    redraw();
+  };
 
   return hl(
     'div.analyse__controls.analyse-controls',
     {
-      hook: onInsert(el =>
+      hook: onInsert(el => {
         addPointerListeners(el, {
-          click: e => clickControl(ctrl, e),
-          hold: e => holdControl(ctrl, e),
-        }),
-      ),
+          click: clickControl,
+          hold: e => {
+            const action = actionOf(e);
+            if (action === 'prev' || action === 'next') {
+              repeater(() => {
+                jump(action);
+                redraw();
+              });
+            } else clickControl(e);
+          },
+        });
+        el.addEventListener('click', event => {
+          if (event.detail === 0) clickControl(event);
+        });
+      }),
     },
     [
       hl('div.jumps', [
-        jumpButton(licon.JumpFirst, 'first', canJumpPrev),
-        jumpButton(licon.LessThan, 'prev', canJumpPrev),
-        jumpButton(licon.GreaterThan, 'next', canJumpNext),
-        jumpButton(licon.JumpLast, 'last', ctrl.node !== ctrl.mainline[ctrl.mainline.length - 1]),
+        jumpButton(licon.JumpFirst, 'first', canJump.first, 'First position'),
+        jumpButton(licon.LessThan, 'prev', canJump.prev, 'Previous move'),
+        jumpButton(licon.GreaterThan, 'next', canJump.next, 'Next move'),
+        jumpButton(licon.JumpLast, 'last', canJump.last, 'Last move'),
       ]),
+      tools,
+    ],
+  );
+}
+
+export function renderControls(ctrl: AnalyseCtrl) {
+  return renderReplayControls(
+    {
+      canJump: {
+        first: ctrl.path !== '',
+        prev: ctrl.path !== '',
+        next: !!ctrl.node.children[0],
+        last: ctrl.node !== ctrl.mainline[ctrl.mainline.length - 1],
+      },
+      jump: action => ctrl.navigate[action](),
+      onAction: (action, target) => clickAnalysisControl(ctrl, action, target),
+      redraw: () => ctrl.redraw(),
+    },
+    [
       ctrl.study?.practice
         ? hl('button.fbt', {
             attrs: { title: i18n.site.analysis, 'data-act': 'analysis', 'data-icon': licon.Microscope },
@@ -101,30 +153,12 @@ function renderMobileCevalTab(ctrl: AnalyseCtrl): LooseVNode {
   );
 }
 
-function holdControl(ctrl: AnalyseCtrl, e: PointerEvent) {
-  if (!(e.target instanceof HTMLElement)) return;
-  const action = e.target.closest<HTMLElement>('[data-act]')?.dataset.act as Action;
-  if (action === 'prev' || action === 'next') {
-    repeater(() => {
-      ctrl.navigate[action]();
-      ctrl.redraw();
-    });
-  } else clickControl(ctrl, e);
-}
-
-function clickControl(ctrl: AnalyseCtrl, e: PointerEvent) {
-  if (!(e.target instanceof HTMLElement)) return;
-  const action = e.target.closest<HTMLElement>('[data-act]')?.dataset.act as Action;
-  if (!action) return;
-  if (action === 'prev') ctrl.navigate.prev();
-  else if (action === 'next') ctrl.navigate.next();
-  else if (action === 'first') ctrl.navigate.first();
-  else if (action === 'last') ctrl.navigate.last();
-  else if (action === 'opening-explorer') ctrl.toggleExplorer();
+function clickAnalysisControl(ctrl: AnalyseCtrl, action: Action, target: HTMLElement) {
+  if (action === 'opening-explorer') ctrl.toggleExplorer();
   else if (action === 'menu') ctrl.toggleActionMenu();
   else if (action === 'analysis') window.open(ctrl.study?.practice?.analysisUrl(), '_blank');
-  else if (action === 'engine-mode' && !e.target.closest<HTMLElement>('.cmn-toggle')) {
-    const mode = e.target.dataset.mode as EngineMode;
+  else if (action === 'engine-mode' && !target.closest('.cmn-toggle')) {
+    const mode = target.dataset.mode as EngineMode;
     if (ctrl.activeControlBarTool()) {
       ctrl.explorer.enabled(false);
       ctrl.actionMenu(false);
@@ -134,11 +168,11 @@ function clickControl(ctrl: AnalyseCtrl, e: PointerEvent) {
     else if (mode === 'retro') ctrl.toggleRetro();
     else ctrl.showCeval(!ctrl.showCeval());
   }
-  blurIfPrimaryClick(e);
-  ctrl.redraw();
 }
 
-const jumpButton = (icon: LiconValue, effect: string, enabled: boolean): VNode =>
-  hl('button.fbt.move', { attrs: { disabled: !enabled, 'data-act': effect, 'data-icon': icon } });
+const jumpButton = (icon: LiconValue, effect: ReplayJump, enabled: boolean, label: string): VNode =>
+  hl('button.fbt.move', {
+    attrs: { disabled: !enabled, 'data-act': effect, 'data-icon': icon, 'aria-label': label },
+  });
 
 const isMobileUi = (): boolean => displayColumns() === 1 && isTouchDevice();
