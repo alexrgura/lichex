@@ -19,7 +19,8 @@ final class AnalyseUi(helpers: Helpers)(val endpoints: AnalyseEndpoints):
       pov: Pov,
       chess960PositionNum: Option[Int] = None,
       withForecast: Boolean = false,
-      inlinePgn: Option[String] = None
+      inlinePgn: Option[String] = None,
+      extraVariants: Seq[(String, String)] = Nil
   )(using ctx: Context): Page =
     val hasWiki = pov.game.synthetic && pov.game.variant.standard
     Page(trans.site.analysis.txt())
@@ -65,12 +66,15 @@ final class AnalyseUi(helpers: Helpers)(val endpoints: AnalyseEndpoints):
                 ),
                 Variant.list.all
                   .filter(FromPosition != _)
-                  .map: v =>
+                  .map { v =>
                     a(
                       dataIcon := iconByVariant(v),
                       cls := (pov.game.variant == v).option("current"),
                       href := routes.UserAnalysis.parseArg(v.key.value)
                     )(v.variantTrans())
+                  } ++ extraVariants.map { (name, url) =>
+                  a(dataIcon := Icon.Swords, href := url)(name)
+                }
               ),
               pov.game.variant.chess960.option(chess960selector(chess960PositionNum)),
               hasWiki.option:

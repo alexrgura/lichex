@@ -120,12 +120,15 @@ object Glinski:
       Option.when(pawn && math.abs(from.q - to.q) == 2)(EnPassant(Cell((from.q + to.q) / 2, from.r).key, to.key))
     )
 
+  private def legalDestination(position: Position, from: Cell, to: Cell, piece: Piece): Boolean =
+    !position.pieces.get(to.key).exists(_.role == "king") &&
+      !inCheck(advance(position, from, to, piece, None), piece.color)
+
   def destinations(position: Position): Map[String, List[String]] =
     position.pieces.iterator.filter(_._2.color == position.turn).flatMap { (key, piece) =>
       Cell.parse(key).map { from =>
         key -> candidates(position, from, piece, attacksOnly = false)
-          .filterNot(to => position.pieces.get(to.key).exists(_.role == "king"))
-          .filterNot(to => inCheck(advance(position, from, to, piece, None), piece.color))
+          .filter(to => legalDestination(position, from, to, piece))
           .map(_.key)
       }.filter(_._2.nonEmpty)
     }.toMap
@@ -135,11 +138,12 @@ object Glinski:
       from <- Cell.parse(move.from)
       to <- Cell.parse(move.to)
       piece <- position.pieces.get(from.key)
-      if destinations(position).get(from.key).exists(_.contains(to.key))
+      if piece.color == position.turn
+      if candidates(position, from, piece, attacksOnly = false).contains(to)
+      if legalDestination(position, from, to, piece)
       needsPromotion = piece.role == "pawn" && promotes(to, piece.color)
       if (needsPromotion && move.promotion.exists(promotions)) || (!needsPromotion && move.promotion.isEmpty)
     yield advance(position, from, to, piece, move.promotion)
-
 
   def recordedMove(position: Position, move: Move): JsObject =
     val record = Json.toJsObject(move)

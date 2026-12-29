@@ -15,14 +15,16 @@ import { ShowClockTenths } from 'lib/prefs';
 import { storage } from 'lib/storage';
 import { bind, hl, mountApp } from 'lib/view';
 import { createHexChallenge, hexInviteKey, hexSeatKey } from 'lib/hexBoard/challenge';
-import { glinskiCoordinate, mountHexBoard } from 'lib/hexBoard/board';
-import type { CellKey, Color, CoordinateMode, Move, Piece, Position, Role } from 'lib/hexBoard/board';
-
-interface RoundPosition {
-  pieces: Record<CellKey, Piece>;
-  turn: Color;
-  lastMove?: Move;
-}
+import { mountHexBoard, type CellKey, type Color, type Move, type Role } from 'lib/hexBoard/board';
+import {
+  boardCoordinates,
+  boardPosition,
+  hexPieceUrl,
+  moveNotation,
+  needsPromotion,
+  type RecordedMove,
+  type RoundPosition,
+} from 'lib/hexBoard/game';
 
 type GameStatus = 'waiting' | 'playing' | 'checkmate' | 'stalemate' | 'timeout' | 'resigned' | 'draw' | 'cancelled' | 'aborted';
 interface ClockState {
@@ -35,11 +37,6 @@ interface ClockState {
 interface ChatLine {
   color: Color;
   text: string;
-}
-interface RecordedMove extends Move {
-  role?: Role;
-  capture?: boolean;
-  promotion?: Role;
 }
 interface GameState {
   position: RoundPosition;
@@ -97,21 +94,6 @@ function gameResult(state: GameState): { score: string; text: string } | undefin
             ? '0-1'
             : '½-½';
   return { score, text };
-}
-
-const roleLetters: Record<Role, string> = {
-  king: 'K',
-  queen: 'Q',
-  rook: 'R',
-  bishop: 'B',
-  knight: 'N',
-  pawn: 'P',
-};
-
-function moveNotation(move: RecordedMove): string {
-  const piece = move.role && move.role !== 'pawn' ? roleLetters[move.role] : '';
-  const promotion = move.promotion ? '=' + roleLetters[move.promotion] : '';
-  return `${piece}${glinskiCoordinate(move.from)}${move.capture ? 'x' : '–'}${glinskiCoordinate(move.to)}${promotion}`;
 }
 
 async function request(path: string, method: string, seat?: string, body?: object): Promise<Response> {
@@ -221,14 +203,6 @@ function setupWaiting(id: string, status: HTMLElement, root: HTMLElement): void 
   void refresh();
 }
 
-function boardCoordinates(): CoordinateMode {
-  const settings = document.body.classList;
-  if (settings.contains('coords-no')) return 'hidden';
-  if (settings.contains('coords-all')) return 'all';
-  if (settings.contains('coords-out')) return 'outside';
-  return 'inside';
-}
-
 function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
   const endpoint = `/hex/games/${id}`;
   const token = readSeat(id);
@@ -256,7 +230,7 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
     {
       orientation,
       coordinates: boardCoordinates(),
-      pieceUrl: ({ color, role }) => `/assets/piece/cburnett/${color[0]}${roleLetters[role]}.svg`,
+      pieceUrl: hexPieceUrl,
       onMove: move => void sendMove(move),
     },
   );
@@ -265,6 +239,7 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
     board.setOrientation(orientation);
     redrawClocks.forEach(redraw => redraw());
     redrawPlayers.forEach(redraw => redraw());
+    redrawActions();
   }
 
   const redrawPlayers = (['top', 'bottom'] as const).map(position =>
@@ -297,26 +272,35 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
       const mobileFlip = hl('span.hex-mobile-flip', [
         roundAction('flip', licon.Switch, i18n.site.flipBoard, () => true, flipBoard, site.blindMode),
       ]);
-      if (state?.seat && endStatuses[state.status]) {
+      if (state && endStatuses[state.status]) {
         const me = state.rematchOffer === state.seat;
         const them = !!state.rematchOffer && !me;
         return hl('div', [
           hl('div.ricons.hex-mobile-actions', [mobileFlip]),
-          hl(
-            'div.follow-up',
-            roundRematchButtons({
-              me,
-              them,
-              disabled: busy,
-              blind: !!site.blindMode,
-              decline: () => void askRematch(false),
-              rematch: () => {
-                if (!state?.seat) return;
-                if (state.rematch) openRematch(state.rematch);
-                else void askRematch(state.rematchOffer !== state.seat);
+          hl('div.follow-up', [
+            state.seat &&
+              roundRematchButtons({
+                me,
+                them,
+                disabled: busy,
+                blind: !!site.blindMode,
+                decline: () => void askRematch(false),
+                rematch: () => {
+                  if (!state?.seat) return;
+                  if (state.rematch) openRematch(state.rematch);
+                  else void askRematch(state.rematchOffer !== state.seat);
+                },
+              }),
+            hl(
+              'a.fbt.hex-analysis-link',
+              {
+                attrs: {
+                  href: `/hex/game/${id}/analysis?color=${orientation}#${replay?.ply ?? state.moves.length}`,
+                },
               },
-            }),
-          ),
+              i18n.site.analysis,
+            ),
+          ]),
         ]);
       }
       if (active && state?.takebackOffer) {
@@ -439,15 +423,7 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
 
   function displayPosition(): void {
     if (!state) return;
-    const shown = replay?.position ?? state.position;
-    const position: Position = {
-      pieces: new Map(Object.entries(shown.pieces) as [CellKey, Piece][]),
-      destinations: replay ? new Map() : new Map(
-        Object.entries(state.destinations).map(([key, keys]) => [key as CellKey, new Set(keys)]),
-      ),
-      lastMove: shown.lastMove,
-    };
-    board.setPosition(position);
+    board.setPosition(boardPosition(replay?.position ?? state.position, replay ? undefined : state.destinations));
   }
 
   async function goTo(ply: number): Promise<void> {
@@ -468,6 +444,7 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
     promotionPanel.hidden = true;
     displayPosition();
     redrawMoves();
+    redrawActions();
   }
 
   function updateClocks(next: GameState): void {
@@ -654,10 +631,7 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
 
   async function sendMove(move: Move, promotion?: Role): Promise<void> {
     if (!state || busy || replay || state.seat !== state.position.turn) return;
-    const piece = state.position.pieces[move.from];
-    const [q, r] = move.to.split(',').map(Number);
-    const nextQ = q + (piece?.color === 'white' ? 1 : -1);
-    if (!promotion && piece?.role === 'pawn' && Math.max(Math.abs(nextQ), Math.abs(r), Math.abs(nextQ + r)) > 5) {
+    if (!promotion && needsPromotion(state.position, move)) {
       pendingPromotion = move;
       promotionPanel.hidden = false;
       document.querySelector<HTMLSelectElement>('#hex-promotion')!.focus();

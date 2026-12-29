@@ -1,5 +1,7 @@
 package views
 
+import play.api.libs.json.{ JsObject, Json }
+
 import lila.app.UiEnv.{ *, given }
 
 object hexRound:
@@ -46,7 +48,7 @@ object hexRound:
                         div(cls := "setup")(
                           span(id := "hex-time-label")("Unlimited"),
                           " • Casual • ",
-                          a(href := "/hex")("Gliński’s Hexagonal Chess")
+                          a(href := "/hex/analysis")("Gliński’s Hexagonal Chess")
                         )
                       )
                     )
@@ -90,6 +92,44 @@ object hexRound:
           gameId.isEmpty.option(p(id := "hex-status", attr("role") := "status"))
         )
 
+
+  def analysis(gameId: Option[String], moves: List[JsObject])(using ctx: Context) =
+    Page(s"${trans.site.analysis.txt()} • Gliński’s Hexagonal Chess")
+      .css("analyse.free", "bits.hexAnalysis")
+      .js(Esm("bits.hexAnalysis"))
+      .flag(_.noRobots)
+      .flag(_.zoom):
+        main(
+          cls := "analyse hex-analysis",
+          id := "hex-analysis",
+          attr("data-moves") := Json.stringify(Json.toJson(moves))
+        )(
+          div(cls := "analyse__board main-board", id := "hex-analysis-board"),
+          div(cls := "analyse__controls analyse-controls", id := "hex-analysis-controls")(div()),
+          st.section(cls := "analyse__tools")(
+            h1(cls := "hex-analysis__title")(trans.site.analysis(), " • Gliński’s Hexagonal Chess"),
+            p(id := "hex-analysis-status", attr("role") := "status"),
+            div(id := "hex-analysis-promotion", cls := "hex-analysis__promotion", attr("hidden") := "")(
+              label(
+                "Promote to ",
+                select(id := "hex-analysis-piece")(
+                  option(value := "queen")("Queen"),
+                  option(value := "rook")("Rook"),
+                  option(value := "bishop")("Bishop"),
+                  option(value := "knight")("Knight")
+                )
+              ),
+              button(tpe := "button", cls := "button", id := "hex-analysis-promote")("Promote"),
+              button(tpe := "button", cls := "fbt", id := "hex-analysis-cancel")(trans.site.cancel())
+            ),
+            div(cls := "analyse__moves", id := "hex-analysis-moves")(div())
+          ),
+          st.aside(cls := "analyse__side")(
+            gameId.fold[Frag](
+              a(cls := "button button-metal", href := routes.UserAnalysis.index)(trans.variant.standard())
+            )(id => a(cls := "button button-metal", href := s"/hex/game/$id")("Back to game"))
+          )
+        )
 
   def waiting(gameId: String, clock: Option[String])(using Context) =
     Page("Gliński’s Hexagonal Chess")

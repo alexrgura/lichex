@@ -21,6 +21,7 @@ final class HexRound(env: Env) extends LilaController(env):
     def unapply(request: RequestHeader): Some[(String, String)] = Some(request.method -> request.path)
 
   private val gamePath = "/hex/game/([0-9a-f]{32})".r
+  private val gameAnalysisPath = "/hex/game/([0-9a-f]{32})/analysis".r
   private val statePath = "/hex/games/([0-9a-f]{32})".r
   private val replayPath = "/hex/games/([0-9a-f]{32})/replay/([0-9]{1,6})".r
   private val cancelPath = "/hex/games/([0-9a-f]{32})/cancel".r
@@ -32,6 +33,9 @@ final class HexRound(env: Env) extends LilaController(env):
 
   val router: Router = Router.from:
     case Route("GET", "/hex") => index
+    case Route("GET", "/hex/analysis") => freeAnalysis
+    case Route("POST", "/hex/analysis") => analysePosition
+    case Route("GET", gameAnalysisPath(id)) => gameAnalysis(id)
     case Route("POST", "/hex/games") => create
     case Route("GET", gamePath(id)) => game(id)
     case Route("GET", statePath(id)) => state(id)
@@ -56,6 +60,44 @@ final class HexRound(env: Env) extends LilaController(env):
           val clock = readClock(doc).map(c => s"${BigDecimal(c.initial / 60_000d).bigDecimal.stripTrailingZeros.toPlainString}+${c.increment / 1000}")
           Ok.page(views.hexRound.waiting(id, clock))
       case None => fuccess(NotFound)
+
+  private def freeAnalysis = Open:
+    Ok.page(views.hexRound.analysis(None, Nil))
+
+  private def gameAnalysis(id: String) = Open:
+    games.find(bid(id)).one[Bdoc].flatMap:
+      case Some(doc) if doc.getAsOpt[Boolean]("joined").contains(true) =>
+        Ok.page(views.hexRound.analysis(Some(id), moveRecords(doc)))
+      case _ => fuccess(NotFound)
+
+  private def analysePosition = OpenBodyOf(parse.json(256_000)):
+    val json = summon[BodyContext[JsValue]].body.body
+    val request = for
+      line <- (json \ "line").asOpt[List[Glinski.Move]]
+      if line.size <= 2048
+      move <- (json \ "move").validateOpt[Glinski.Move].asOpt
+    yield (line, move)
+    request match
+      case None => fuccess(BadRequest("Invalid analysis line"))
+      case Some((line, move)) =>
+        val before = line.foldLeft(Option(Glinski.initial)) { (position, ply) =>
+          position.flatMap(Glinski.play(_, ply))
+        }
+        val step = before.flatMap { position =>
+          move.fold(Option(position -> Option.empty[JsObject])) { played =>
+            Glinski.play(position, played).map(_ -> Some(Glinski.recordedMove(position, played)))
+          }
+        }
+        fuccess(step.fold(BadRequest("Illegal move in analysis line")) { (position, recorded) =>
+          val destinations = Glinski.destinations(position)
+          noStore(Ok(Json.obj(
+            "position" -> position,
+            "destinations" -> destinations,
+            "status" -> boardResult(position, destinations),
+            "check" -> Glinski.inCheck(position, position.turn),
+            "move" -> recorded
+          )))
+        })
 
   private def create = OpenBody:
     val json = reqBody.body match
