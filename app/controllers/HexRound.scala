@@ -497,9 +497,10 @@ final class HexRound(env: Env) extends LilaController(env):
     games.find(bid(id)).one[Bdoc].flatMap:
       case None => fuccess(NotFound)
       case Some(doc) =>
+        val existing = doc.getAsOpt[Bdoc]("rematch")
         seat(doc, token) match
           case None => fuccess(Forbidden)
-          case Some(_) if doc.getAsOpt[Bdoc]("rematch").isDefined => fuccess(NoContent)
+          case Some(color) if existing.isDefined => fuccess(rematchResponse(doc, existing, color))
           case Some(color) =>
             val clock = readClock(doc)
             val status = result(doc, readPosition(doc), clock, nowMillis)
@@ -534,8 +535,18 @@ final class HexRound(env: Env) extends LilaController(env):
                     selector,
                     bdoc("$set" -> (bumped ++ bdoc("rematch" -> link)), "$unset" -> clearOffer)
                   ).flatMap: outcome =>
-                    if outcome.n == 1 then fuccess(NoContent)
+                    if outcome.n == 1 then fuccess(rematchResponse(doc, Some(link), color))
                     else games.delete.one(bid(nextId)).inject(Conflict("Rematch changed"))
+
+  private def rematchLink(link: Bdoc, color: String): Option[JsObject] =
+    for
+      id <- link.getAsOpt[String]("id")
+      nextSeat <- link.getAsOpt[String](Glinski.opposite(color))
+    yield Json.obj("id" -> id, "seat" -> nextSeat)
+
+  private def rematchResponse(doc: Bdoc, link: Option[Bdoc], color: String): Result =
+    val computerRematch = if zeroLevel(doc).isDefined then link.flatMap(rematchLink(_, color)) else None
+    computerRematch.fold[Result](NoContent)(data => noStore(Ok(data)))
 
   private case class Clock(initial: Long, white: Long, black: Long, increment: Long, started: Option[Long]):
     def remaining(color: String, turn: String, now: Long): Long =
@@ -643,9 +654,8 @@ final class HexRound(env: Env) extends LilaController(env):
     val rematch = for
       ownColor <- color
       link <- doc.getAsOpt[Bdoc]("rematch")
-      id <- link.getAsOpt[String]("id")
-      nextSeat <- link.getAsOpt[String](Glinski.opposite(ownColor))
-    yield Json.obj("id" -> id, "seat" -> nextSeat)
+      destination <- rematchLink(link, ownColor)
+    yield destination
     val timing = clock.map { c =>
       val stoppedByMove = status == "checkmate" || status == "stalemate"
       val at = if stoppedByMove then c.started.getOrElse(now) else now

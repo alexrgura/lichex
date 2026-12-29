@@ -217,6 +217,7 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
   let computerPending = false;
   let computerRetryAt = 0;
   let computerErrorRevision: number | undefined;
+  let openingRematch = false;
   let clock: ClockCtrl | undefined;
   let redrawClocks: Redraw[] = [];
   let roomChat: ChatCtrl | undefined;
@@ -283,8 +284,9 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
         roundAction('flip', licon.Switch, i18n.site.flipBoard, () => true, flipBoard, site.blindMode),
       ]);
       if (state && endStatuses[state.status]) {
-        const me = state.rematchOffer === state.seat;
-        const them = !!state.rematchOffer && !me;
+        const offer = state.computer ? null : state.rematchOffer;
+        const me = !!offer && offer === state.seat;
+        const them = !!offer && !me;
         return hl('div', [
           hl('div.ricons.hex-mobile-actions', [mobileFlip]),
           hl('div.follow-up', [
@@ -298,7 +300,7 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
                 rematch: () => {
                   if (!state?.seat) return;
                   if (state.rematch) openRematch(state.rematch);
-                  else void askRematch(state.rematchOffer !== state.seat);
+                  else void askRematch(!!state.computer || state.rematchOffer !== state.seat);
                 },
               }),
             hl(
@@ -643,12 +645,12 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
   }
 
   async function refresh(): Promise<void> {
-    if (refreshing) return;
+    if (refreshing || openingRematch) return;
     refreshing = true;
     try {
       const next = (await (await request(endpoint, 'GET', token)).json()) as GameState;
       if (state && next.revision < state.revision) return;
-      if (state && !state.rematch && next.rematch) openRematch(next.rematch);
+      if (state && !state.rematch && next.rematch) return openRematch(next.rematch);
       render(next);
       const result = gameResult(next);
       status.classList.toggle('hex-result-status', !!result);
@@ -724,7 +726,9 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
   }
 
   function openRematch(rematch: NonNullable<GameState['rematch']>): void {
+    if (openingRematch) return;
     sessionStorage.setItem(hexSeatKey(rematch.id), rematch.seat);
+    openingRematch = true;
     location.assign(`/hex/game/${rematch.id}`);
   }
 
@@ -733,14 +737,18 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
     busy = true;
     redrawActions();
     try {
-      await request(`${endpoint}/rematch`, 'POST', token, { accept, revision: state.revision });
-      await refresh();
+      const response = await request(`${endpoint}/rematch`, 'POST', token, {
+        accept,
+        revision: state.revision,
+      });
+      if (response.status === 200) openRematch((await response.json()) as NonNullable<GameState['rematch']>);
+      else await refresh();
     } catch {
       await refresh();
       status.classList.remove('hex-result-status');
       status.textContent = 'Could not update the rematch offer.';
     } finally {
-      busy = false;
+      busy = openingRematch;
       redrawActions();
     }
   }
