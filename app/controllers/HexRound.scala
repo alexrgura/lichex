@@ -175,7 +175,7 @@ final class HexRound(env: Env) extends LilaController(env):
                     case _ => current.afterMove(position.turn, now)
                   patch ++ bdoc("clock" -> nextClock.document)
                 }
-                val history = Json.stringify(Json.toJson(submitted))
+                val history = Json.stringify(Glinski.recordedMove(position, submitted))
                 games.update.one(
                   bdoc("_id" -> id, "revision" -> revision),
                   bdoc("$set" -> update, "$unset" -> bdoc("drawOffer" -> true), "$push" -> bdoc("moves" -> history))
@@ -304,6 +304,21 @@ final class HexRound(env: Env) extends LilaController(env):
   private def readPosition(doc: Bdoc) =
     Json.parse(doc.getAsOpt[String]("position").get).as[Glinski.Position]
 
+  private def moveRecords(doc: Bdoc): List[JsObject] =
+    val records = doc.getAsOpt[List[String]]("moves").getOrElse(Nil).map(Json.parse(_).as[JsObject])
+    val lastLegacy = records.lastIndexWhere(record => (record \ "role").asOpt[String].isEmpty)
+    if lastLegacy < 0 then records
+    else
+      val (legacy, newer) = records.splitAt(lastLegacy + 1)
+      val (_, annotated) = legacy.foldLeft((Option(Glinski.initial), List.empty[JsObject])) {
+        case ((position, history), record) =>
+          val move = record.as[Glinski.Move]
+          val next = position.flatMap(Glinski.replay(_, move))
+          val annotation = position.fold(record)(Glinski.recordedMove(_, move))
+          next -> (annotation :: history)
+      }
+      annotated.reverse ::: newer
+
   private def snapshot(doc: Bdoc, token: Option[String], chatAllowed: Boolean): Result =
     val position = readPosition(doc)
     val color = seat(doc, token)
@@ -338,7 +353,7 @@ final class HexRound(env: Env) extends LilaController(env):
       "guest" -> guestColor(doc),
       "drawOffer" -> doc.getAsOpt[String]("drawOffer"),
       "clock" -> timing,
-      "moves" -> records("moves"),
+      "moves" -> moveRecords(doc),
       "chat" -> JsArray(if chatAllowed && color.isDefined then records("chat") else Nil),
       "destinations" -> moves
     )))

@@ -141,6 +141,14 @@ object Glinski:
     yield advance(position, from, to, piece, move.promotion)
 
 
+  def recordedMove(position: Position, move: Move): JsObject =
+    val record = Json.toJsObject(move)
+    position.pieces.get(move.from).fold(record) { piece =>
+      val capture =
+        position.pieces.contains(move.to) || (piece.role == "pawn" && position.enPassant.exists(_.to == move.to))
+      record ++ Json.obj("role" -> piece.role, "capture" -> capture)
+    }
+
   def replay(position: Position, move: Move): Option[Position] =
     for
       from <- Cell.parse(move.from)

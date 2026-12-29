@@ -33,6 +33,8 @@ interface ChatLine {
   text: string;
 }
 interface RecordedMove extends Move {
+  role?: Role;
+  capture?: boolean;
   promotion?: Role;
 }
 interface GameState {
@@ -59,6 +61,12 @@ const roleLetters: Record<Role, string> = {
   knight: 'N',
   pawn: 'P',
 };
+
+function moveNotation(move: RecordedMove): string {
+  const piece = move.role && move.role !== 'pawn' ? roleLetters[move.role] : '';
+  const promotion = move.promotion ? '=' + roleLetters[move.promotion] : '';
+  return `${piece}${glinskiCoordinate(move.from)}${move.capture ? 'x' : '–'}${glinskiCoordinate(move.to)}${promotion}`;
+}
 
 async function request(path: string, method: string, seat?: string, body?: object): Promise<Response> {
   const headers = new Headers({ 'X-Requested-With': 'XMLHttpRequest' });
@@ -285,7 +293,7 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
       const ply = replay?.ply ?? moves.length;
       const rows = moves.map((move, index) => ({
         ply: index + 1,
-        san: `${glinskiCoordinate(move.from)}–${glinskiCoordinate(move.to)}${move.promotion ? '=' + roleLetters[move.promotion] : ''}`,
+        san: moveNotation(move),
       }));
       const count = () => state?.moves.length ?? 0;
       const current = () => replay?.ply ?? count();
