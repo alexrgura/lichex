@@ -88,10 +88,10 @@ function drawCoordinates(group: SVGGElement, orientation: Color): void {
   }
 
   const sign = orientation === 'white' ? 1 : -1;
-  const fileBaseline = (radius + 0.5) * width + 12;
   for (let r = -radius; r <= radius; r++) {
-    const { x } = project({ q: 0, r }, orientation);
-    label('file', files[r + radius], x, fileBaseline);
+    // File labels follow the edge at rank one, which flips with the board.
+    const { x, y } = project({ q: firstQ(r), r }, orientation);
+    label('file', files[r + radius], x, y + sign * (width / 2 + 10));
   }
 
   for (let rank = 1; rank <= radius * 2 + 1; rank++) {
