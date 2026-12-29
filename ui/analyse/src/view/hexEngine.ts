@@ -8,7 +8,6 @@ import type { Wdl } from '../hexZero';
 
 export const hexEngineIds = ['lecot', 'zero'] as const;
 export type HexEngineId = (typeof hexEngineIds)[number];
-export type HexEngineSelection = HexEngineId | 'both';
 
 export const searchOptions = {
   depth: [1, 2, 3, 4, 5, 6, 7, 8],
@@ -38,20 +37,15 @@ export interface ZeroEvaluation {
 
 export type HexEvaluation = LecotEvaluation | ZeroEvaluation;
 
-interface EngineRow {
-  engine: HexEngineId;
-  evaluation?: HexEvaluation;
-  status: string;
-}
-
 interface EnginePanel {
   available: Record<HexEngineId, boolean>;
-  selection: HexEngineSelection;
+  selection: HexEngineId;
   enabled: boolean;
   settingsOpen: boolean;
   budget: SearchOptions;
-  rows: EngineRow[];
-  select: (engine: HexEngineSelection) => void;
+  evaluation?: HexEvaluation;
+  status: string;
+  select: (engine: HexEngineId) => void;
   toggle: (enabled: boolean) => void;
   toggleSettings: () => void;
   changeBudget: (key: keyof SearchOptions, value: number) => void;
@@ -59,6 +53,7 @@ interface EnginePanel {
 }
 
 const engineNames = { lecot: 'Lecot Hex Chess Engine', zero: 'HexChess Zero' };
+const scoreTitles = { lecot: 'Evaluation from White’s perspective', zero: 'Estimated White wins' };
 const toggleId = 'analyse-toggle-ceval';
 
 function scoreOf(result?: HexEvaluation): string {
@@ -69,7 +64,10 @@ function scoreOf(result?: HexEvaluation): string {
 }
 
 export function renderHexEngine(panel: EnginePanel): VNode {
-  const { available, selection, enabled, rows, toggle, toggleSettings, settingsOpen, play } = panel;
+  const { available, enabled, selection, evaluation, status, toggle, toggleSettings, settingsOpen, play } =
+    panel;
+  const score = scoreOf(evaluation);
+  const lines = !evaluation ? [] : evaluation.engine === 'zero' ? evaluation.lines : [[evaluation.move]];
 
   return hl('div.hex-analysis__engine', [
     hl('div.ceval', { class: { enabled } }, [
@@ -79,9 +77,15 @@ export function renderHexEngine(panel: EnginePanel): VNode {
         change: toggle,
         disabled: !available.lecot && !available.zero,
       }),
+      hl(
+        'label.hex-analysis__engine-label',
+        { attrs: { for: `cmn-tg-${toggleId}` } },
+        i18n.site.computerAnalysis,
+      ),
+      enabled && hl('pearl', { attrs: { title: scoreTitles[selection] } }, score),
       hl('div.engine', [
-        hl('label', { attrs: { for: `cmn-tg-${toggleId}` } }, i18n.site.computerAnalysis),
-        hl('div.info', selection === 'both' ? 'Both engines' : engineNames[selection]),
+        engineNames[selection],
+        hl('span.info', { attrs: { role: 'status', title: status } }, status),
       ]),
       hl('button.settings-gear', {
         class: { active: settingsOpen },
@@ -96,25 +100,8 @@ export function renderHexEngine(panel: EnginePanel): VNode {
       }),
     ]),
     settingsOpen && renderSettings(panel),
-    rows.map(({ engine, status, evaluation }) => {
-      const score = scoreOf(evaluation);
-      const lines = !evaluation ? [] : evaluation.engine === 'zero' ? evaluation.lines : [[evaluation.move]];
-      return hl('div.hex-analysis__engine-result', { key: engine, attrs: { 'data-engine': engine } }, [
-        hl('div.ceval', [
-          hl(
-            'pearl',
-            {
-              attrs: {
-                title: engine === 'zero' ? 'Estimated White wins' : 'Evaluation from White’s perspective',
-              },
-            },
-            score,
-          ),
-          hl('div.engine', [
-            hl('span', engineNames[engine]),
-            hl('span.info', { attrs: { role: 'status' } }, status),
-          ]),
-        ]),
+    evaluation &&
+      hl('div.hex-analysis__engine-result', { key: selection, attrs: { 'data-engine': selection } }, [
         evaluation?.engine === 'zero' && renderWdl(evaluation.wdl),
         lines.length > 0 &&
           hl(
@@ -138,8 +125,7 @@ export function renderHexEngine(panel: EnginePanel): VNode {
               ),
             ),
           ),
-      ]);
-    }),
+      ]),
   ]);
 }
 
@@ -184,34 +170,21 @@ function renderSettings({ available, selection, select, budget, changeBudget }: 
         hl(
           'select#hex-analysis-engine-choice',
           {
-            hook: bind('change', e => select((e.target as HTMLSelectElement).value as HexEngineSelection)),
+            hook: bind('change', e => select((e.target as HTMLSelectElement).value as HexEngineId)),
           },
-          [
-            ...hexEngineIds.map(id =>
-              hl(
-                'option',
-                { attrs: { value: id, disabled: !available[id], selected: selection === id } },
-                engineNames[id],
-              ),
-            ),
+          hexEngineIds.map(id =>
             hl(
               'option',
-              {
-                attrs: {
-                  value: 'both',
-                  disabled: !available.lecot || !available.zero,
-                  selected: selection === 'both',
-                },
-              },
-              'Both engines',
+              { attrs: { value: id, disabled: !available[id], selected: selection === id } },
+              engineNames[id],
             ),
-          ],
+          ),
         ),
       ]),
-      selection !== 'zero' && setting('depth', 'Lecot maximum depth'),
-      selection !== 'zero' && setting('seconds', 'Lecot search time', value => `${value}s`),
-      selection !== 'lecot' && setting('simulations', 'Zero simulations', value => value.toLocaleString()),
-      selection !== 'lecot' && setting('lines', 'Zero lines'),
+      selection === 'lecot' && setting('depth', 'Lecot maximum depth'),
+      selection === 'lecot' && setting('seconds', 'Lecot search time', value => `${value}s`),
+      selection === 'zero' && setting('simulations', 'Zero simulations', value => value.toLocaleString()),
+      selection === 'zero' && setting('lines', 'Zero lines'),
     ]),
   ]);
 }

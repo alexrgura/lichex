@@ -43,8 +43,16 @@
   }
 
   &__engine {
+    .ceval {
+      min-height: 41px;
+    }
+
     .ceval .cmn-toggle {
       display: flex;
+    }
+
+    .ceval pearl {
+      display: block;
     }
 
     button.pv {
@@ -52,6 +60,10 @@
       background: transparent;
       width: 100%;
     }
+  }
+
+  &__engine-label {
+    @extend %visually-hidden;
   }
 
   &__wdl {
