@@ -353,6 +353,16 @@ db.tutor_queue.createIndex({ requestedAt: 1 });
 db.tutor_report.createIndex({ 'config.user': 1, at: -1 });
 db.tutor_report.createIndex({ at: -1 }); // for duration estimation
 
+db.local_hex_game.createIndex({ ratingDue: 1 }, { sparse: true });
+db.local_hex_game.createIndex(
+  { 'ratedPlayers.white': 1, 'ratingResult.white.nb': -1 },
+  { partialFilterExpression: { 'ratingResult.white': { $exists: true } } },
+);
+db.local_hex_game.createIndex(
+  { 'ratedPlayers.black': 1, 'ratingResult.black.nb': -1 },
+  { partialFilterExpression: { 'ratingResult.black': { $exists: true } } },
+);
+
 // you may want to run these on the puzzle database
 db.puzzle2_round.createIndex({ p: 1 }, { partialFilterExpression: { t: { $exists: true } } });
 db.puzzle2_round.createIndex({ u: 1, d: -1 }, { partialFilterExpression: { u: { $exists: 1 } } });

@@ -24,7 +24,8 @@ final class LobbySocket(
     lobby: LobbySyncActor,
     relationApi: lila.core.relation.RelationApi,
     poolApi: lila.core.pool.PoolApi,
-    userTrustApi: UserTrustApi
+    userTrustApi: UserTrustApi,
+    glinskiGame: GlinskiLobbyGame
 )(using ec: Executor, scheduler: Scheduler)(using lila.core.config.RateLimit):
 
   import LobbySocket.*
@@ -58,6 +59,10 @@ final class LobbySocket(
         hookSubscriberSris.filterInPlace(membersMap.contains)
 
       case Join(member) => members.put(member.sri.value, member)
+
+      case GlinskiRatingUpdated(id, perf) =>
+        members.asMap().valuesIterator.filter(_.userId.contains(id)).foreach: member =>
+          members.put(member.sri.value, member.copy(user = member.user.map(_.copy(glinskiRating = Some(perf.intRating)))))
 
       case LeaveBatch(sris) => sris.foreach(quit)
       case LeaveAll =>
@@ -119,6 +124,7 @@ final class LobbySocket(
         send.exec(P.Out.tellSri(member.sri, makeMessage("hooks", hooks.map(_.render))))
         hookSubscriberSris += member.sri.value
 
+    Bus.subscribeActor[GlinskiRatingUpdated](this)
     Bus.subscribeActor[ReloadTimelines](this)
     Bus.subscribeActor[ChangeFeatured](this)
     Bus.subscribeActor[lila.core.pool.Pairings](this)
@@ -242,8 +248,11 @@ final class LobbySocket(
             .so: u =>
               socketKit.baseHandler(P.In.ConnectUser(u.id))
               relationApi.fetchBlocking(u.id)
-            .map: blocks =>
-              val member = Member(sri, user.map(LobbyUser.make(_, lila.core.pool.Blocking(blocks))))
+            .zip(user.traverse(u => glinskiGame.perf(u.id)))
+            .map: (blocks, glinskiPerf) =>
+              val member = Member(sri, user.map(u =>
+                LobbyUser.make(u, lila.core.pool.Blocking(blocks)).copy(glinskiRating = glinskiPerf.map(_.intRating))
+              ))
               actor ! Join(member)
               member
         }

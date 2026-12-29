@@ -17,10 +17,10 @@ final private class Biter(
     else if hook.glinski then
       for
         ownerColor <- assignCreatorColor(hook.userId, user.map(_.id), hook.color)
-        owner = hook.user.map(_.username)
-        opponent = user.map(_.username)
+        owner = hook.user.map(u => GlinskiPlayer(u.id, u.username))
+        opponent = user.map(u => GlinskiPlayer(u.id, u.username))
         players = ownerColor.fold(ByColor(owner, opponent), ByColor(opponent, owner))
-        urls <- glinskiGame.start(hook.clock, players, ownerColor)
+        urls <- glinskiGame.start(hook.clock, players, ownerColor, hook.rated)
       yield JoinGlinskiHook(sri, hook, urls, ownerColor)
     else join(hook, sri, user)
 
@@ -103,7 +103,9 @@ final private class Biter(
         !hook.userId.contains(u.id) &&
         !hook.userId.so(u.blocking.value.contains) &&
         !hook.user.so(_.blocking).value.contains(u.id) &&
-        (hook.glinski || hook.ratingRangeOrDefault.contains(u.ratingAt(hook.perfType)))
+        (if hook.glinski then
+          u.glinskiRating.exists(hook.ratingRangeOrDefault.contains)
+        else hook.ratingRangeOrDefault.contains(u.ratingAt(hook.perfType)))
 
   def canJoin(seek: Seek, user: LobbyUser): Boolean =
     seek.user.id != user.id &&

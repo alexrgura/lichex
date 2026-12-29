@@ -14,6 +14,7 @@ import notify from 'lib/notification';
 import { ShowClockTenths } from 'lib/prefs';
 import { storage } from 'lib/storage';
 import { bind, hl, mountApp } from 'lib/view';
+import { ratingDiff } from 'lib/view/userLink';
 import { createHexChallenge, hexInviteKey, hexSeatKey } from 'lib/hexBoard/challenge';
 import { mountHexBoard, type CellKey, type Color, type Move, type Role } from 'lib/hexBoard/board';
 import {
@@ -41,6 +42,8 @@ interface ChatLine {
 interface GameState {
   position: RoundPosition;
   revision: number;
+  rated?: boolean;
+  ratings?: Record<Color, { rating: number; provisional: boolean; diff: number | null }> | null;
   check: boolean;
   status: GameStatus;
   seat: Color | null;
@@ -261,9 +264,12 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
           state?.computer?.color === color
             ? computerName(state.computer.level)
             : (state?.players?.[color] ?? (color === 'white' ? 'White' : 'Black'));
+        const playerRating = state?.ratings?.[color];
         return hl(`div.ruser.ruser-${position}.user-link`, { class: { online: joined, offline: !joined } }, [
           hl('icon.line'),
           hl('name', joined ? label : `Waiting for ${label}`),
+          playerRating && hl('rating', playerRating.rating + (playerRating.provisional ? '?' : '')),
+          playerRating && ratingDiff({ ratingDiff: playerRating.diff ?? undefined }),
         ]);
       },
     }),
@@ -361,7 +367,7 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
                       () => void gameAction('abort'),
                       site.blindMode,
                     )
-                  : !state?.computer &&
+                  : !state?.computer && !state?.rated &&
                     roundAction(
                       'takeback-yes',
                       licon.Back,
@@ -594,15 +600,18 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
     }
     if (state && next.takebackOffer && next.takebackOffer !== next.seat && next.takebackOffer !== state.takebackOffer)
       notify(i18n.site.yourOpponentProposesATakeback);
+    const ratingsChanged = state?.ratings?.white?.diff !== next.ratings?.white?.diff;
     const takebackChanged = state?.takebackable !== next.takebackable;
     state = next;
     updateClocks(next);
+    const mode = document.querySelector<HTMLElement>('#hex-mode-label');
+    if (mode) mode.textContent = next.rated ? i18n.site.rated : i18n.site.casual;
+    if (boardChanged || ratingsChanged) redrawPlayers.forEach(redraw => redraw());
 
     if (boardChanged) {
       pendingPromotion = undefined;
       promotionPanel.hidden = true;
       displayPosition();
-      redrawPlayers.forEach(redraw => redraw());
       for (const color of ['white', 'black'] as const) {
         const computer = next.computer?.color === color ? next.computer : undefined;
         const name = computer ? computerName(computer.level) : next.players?.[color];

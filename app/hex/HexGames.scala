@@ -2,30 +2,134 @@ package lila.app.hex
 
 import java.util.UUID
 
-import chess.{ ByColor, Color }
+import scala.concurrent.Future
+
+import chess.{ ByColor, Color, Outcome, Rated }
+import chess.rating.glicko.{ Game as RatedGame, Glicko as Rating }
 import play.api.libs.json.Json
 
 import lila.app.*
-import lila.db.dsl.*
+import lila.core.perf.Perf
+import lila.db.dsl.{ *, given }
+import lila.lobby.{ GlinskiPlayer, GlinskiRatingUpdated }
+import lila.rating.{ Glicko, Perf as PerfDefaults }
+import lila.rating.Perf.given
+import lila.rating.PerfExt.{ addOrReset, toGlickoPlayer }
 
-final class HexGames(val collection: Coll)(using Executor) extends lila.lobby.GlinskiLobbyGame:
+final class HexGames(val collection: Coll, enabled: Boolean)(using Executor) extends lila.lobby.GlinskiLobbyGame:
   import HexGames.*
 
-  def start(clock: chess.Clock.Config, players: ByColor[Option[UserName]], creator: Color): Fu[ByColor[String]] =
+  private var settlements: Fu[Unit] = Future.successful(())
+
+  def start(
+      clock: chess.Clock.Config,
+      players: ByColor[Option[GlinskiPlayer]],
+      creator: Color,
+      rated: Rated
+  ): Fu[ByColor[String]] =
     val id = key()
     val seats = ByColor(key(), key())
     val guest = if creator == Color.White then "black" else "white"
     val timing = Clock.initial(clock.limitSeconds.value * 1000L, clock.incrementSeconds.value * 1000L)
     val doc = newGame(id, seats.white, seats.black, guest, joined = true, timing, None) ++
       bdoc(
-        "lobbyHost" -> bdoc("name" -> players(creator).map(_.value)),
-        "lobbyGuestName" -> players(!creator).map(_.value)
+        "lobbyHost" -> bdoc("name" -> players(creator).map(_.name.value)),
+        "lobbyGuestName" -> players(!creator).map(_.name.value)
       )
-    collection.insert.one(doc).map: _ =>
-      seats.map(seat => s"/hex/game/$id#join=$seat")
+    val rating = if rated.no then Future.successful(bdoc())
+      else
+        (players.white, players.black) match
+          case (Some(white), Some(black)) if white.id != black.id => ratedFields(ByColor(white.id, black.id))
+          case _ => Future.failed(IllegalArgumentException("A rated Gliński game needs two distinct accounts"))
+    rating.flatMap(fields => collection.insert.one(doc ++ fields))
+      .map(_ => seats.map(seat => s"/hex/game/$id#join=$seat"))
+
+  def perf(id: UserId): Fu[Perf] = if !enabled then Future.successful(PerfDefaults.default) else
+    def last(color: String) =
+      val field = s"ratingResult.$color"
+      collection.find(bdoc(s"ratedPlayers.$color" -> id, field -> bdoc("$exists" -> true)))
+        .sort(bdoc(s"$field.nb" -> -1))
+        .one[Bdoc]
+        .map(_.flatMap(_.getAsOpt[Bdoc]("ratingResult")).flatMap(_.getAsOpt[Perf](color)))
+    last("white").zip(last("black")).map((white, black) =>
+      List(white, black).flatten.maxByOption(_.nb).getOrElse(PerfDefaults.default)
+    )
+
+  def ratedFields(players: ByColor[UserId]): Fu[Bdoc] =
+    playerPerfs(players).map: ratings =>
+      bdoc(
+        "ratedPlayers" -> bdoc("white" -> players.white, "black" -> players.black),
+        "ratingStart" -> bdoc("white" -> ratings.white, "black" -> ratings.black)
+      )
+
+  private def playerPerfs(players: ByColor[UserId]): Fu[ByColor[Perf]] =
+    perf(players.white).zip(perf(players.black)).map((white, black) => ByColor(white, black))
+
+  // Both players' updated Glickos live on the same game record, so an interrupted write
+  // cannot credit one account without the other. The local server serializes settlements.
+  def settle(doc: Bdoc, winner: Option[Color], stalemate: Boolean, terminalFields: Bdoc): Fu[Unit] = synchronized:
+    val next = settlements.transformWith { _ =>
+      val selector = bdoc(
+        "_id" -> doc.getAsOpt[String]("_id").get,
+        "revision" -> doc.getAsOpt[Int]("revision").get,
+        "ratingResult" -> bdoc("$exists" -> false)
+      )
+      collection.find(selector).one[Bdoc].flatMap { current =>
+        current.flatMap(ratedPlayers) match
+          case None => Future.successful(())
+          case Some(players) =>
+            playerPerfs(players).flatMap { previous =>
+              Future.fromTry(calculate(previous, winner, stalemate)).flatMap { ratings =>
+                val diffs = ratings.zip(previous, (after, before) => after.intRating.value - before.intRating.value)
+                val fields = terminalFields ++ bdoc("ratingResult" -> bdoc(
+                  "white" -> ratings.white,
+                  "black" -> ratings.black,
+                  "whiteDiff" -> diffs.white,
+                  "blackDiff" -> diffs.black
+                ))
+                collection.update.one(
+                  selector,
+                  bdoc("$set" -> fields, "$unset" -> bdoc("ratingDue" -> true))
+                ).map { result =>
+                  if result.n == 1 then
+                    lila.common.Bus.pub(GlinskiRatingUpdated(players.white, ratings.white))
+                    lila.common.Bus.pub(GlinskiRatingUpdated(players.black, ratings.black))
+                }
+              }
+            }
+      }
+    }
+    settlements = next
+    next
+
+  private def calculate(
+      previous: ByColor[Perf],
+      winner: Option[Color],
+      stalemate: Boolean
+  ): scala.util.Try[ByColor[Perf]] =
+    val players = previous.map(_.toGlickoPlayer)
+    def compute(outcome: Outcome) = Glicko.calculator.computeGame(RatedGame(players, outcome), skipDeviationIncrease = true).map(_.map(_.glicko))
+    val outcome = compute(Outcome(winner))
+    // Gliński awards 3/4–1/4 for stalemate. Interpolate the win and draw updates.
+    val updated = if stalemate then
+      outcome.flatMap(won => compute(Outcome.draw).map(won.zip(_, midpoint)))
+    else outcome
+    updated.map(_.zip(previous, (rating, perf) =>
+      perf.addOrReset(lila.mon.round.error.glicko, "Gliński rating")(rating, nowInstant)
+    ))
+
+  private def midpoint(a: Rating, b: Rating): Rating =
+    Rating((a.rating + b.rating) / 2, (a.deviation + b.deviation) / 2, (a.volatility + b.volatility) / 2)
 
 object HexGames:
   import Glinski.given
+
+  def ratedPlayers(doc: Bdoc): Option[ByColor[UserId]] =
+    for
+      players <- doc.getAsOpt[Bdoc]("ratedPlayers")
+      white <- players.getAsOpt[UserId]("white")
+      black <- players.getAsOpt[UserId]("black")
+    yield ByColor(white, black)
 
   def key() = UUID.randomUUID().toString.replace("-", "")
 

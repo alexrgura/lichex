@@ -34,6 +34,7 @@ export default class SetupController {
   ratingMin: Prop<number>;
   ratingMax: Prop<number>;
   aiLevel: Prop<number>;
+  private glinskiRating = -1500;
 
   variantMenuOpen = toggle(false);
 
@@ -149,8 +150,10 @@ export default class SetupController {
       ratingMax: this.store[this.gameType]().ratingMax,
     });
 
-  myRating = () => this.root.data.ratingMap && Math.abs(this.root.data.ratingMap[this.selectedPerf()]);
-  isProvisional = () => (this.root.data.ratingMap ? this.root.data.ratingMap[this.selectedPerf()] < 0 : true);
+  private lobbyRating = () =>
+    this.variant() === 'glinski' ? this.glinskiRating : this.root.data.ratingMap?.[this.selectedPerf()];
+  myRating = () => Math.abs(this.lobbyRating() ?? 0);
+  isProvisional = () => (this.lobbyRating() ?? -1) < 0;
 
   private readonly onPropChange = () => {
     if (this.isProvisional()) this.savePropsToStoreExceptRating();
@@ -190,6 +193,10 @@ export default class SetupController {
     this.friendUser = friendUser || '';
     this.variantMenuOpen(false);
     this.forced = forceOptions;
+    if (gameType === 'hook' && this.root.me && this.root.opts.hexEnabled) {
+      const result = await xhr.json<{ rating: number }>('/hex/rating').catch(() => undefined);
+      if (result) this.glinskiRating = result.rating;
+    }
     this.loadPropsFromStore(forceOptions);
     this.dialog = await setupModal(this.root);
   };
@@ -257,7 +264,7 @@ export default class SetupController {
   };
 
   ratedModeDisabled = () =>
-    this.variant() === 'glinski' ||
+    (this.variant() === 'glinski' && this.gameType !== 'hook') ||
     // anonymous games cannot be rated
     !this.root.me ||
     this.timeControl.mode() === 'unlimited' ||

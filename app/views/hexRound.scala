@@ -47,7 +47,9 @@ object hexRound:
                       div(cls := "header")(
                         div(cls := "setup")(
                           span(id := "hex-time-label")("Unlimited"),
-                          " • Casual • ",
+                          " • ",
+                          span(id := "hex-mode-label")(trans.site.casual()),
+                          " • ",
                           a(href := "/hex/analysis")("Gliński’s Hexagonal Chess")
                         )
                       )

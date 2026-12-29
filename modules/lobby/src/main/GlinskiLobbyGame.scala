@@ -1,6 +1,17 @@
 package lila.lobby
 
-import chess.{ ByColor, Clock, Color }
+import chess.{ ByColor, Clock, Color, Rated }
+
+import lila.core.perf.Perf
+
+case class GlinskiPlayer(id: UserId, name: UserName)
+case class GlinskiRatingUpdated(id: UserId, perf: Perf)
 
 trait GlinskiLobbyGame:
-  def start(clock: Clock.Config, players: ByColor[Option[UserName]], creator: Color): Fu[ByColor[String]]
+  def perf(id: UserId): Fu[Perf]
+  def start(
+      clock: Clock.Config,
+      players: ByColor[Option[GlinskiPlayer]],
+      creator: Color,
+      rated: Rated
+  ): Fu[ByColor[String]]

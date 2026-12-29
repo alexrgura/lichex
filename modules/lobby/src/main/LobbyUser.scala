@@ -15,7 +15,8 @@ private[lobby] case class LobbyUser(
     marks: UserMarks,
     bot: Boolean,
     perfMap: LobbyUser.PerfMap,
-    blocking: Blocking
+    blocking: Blocking,
+    glinskiRating: Option[IntRating] = None
 ):
 
   def perfAt(pt: PerfType): LobbyPerf = perfMap.get(pt.key) | LobbyPerf.default

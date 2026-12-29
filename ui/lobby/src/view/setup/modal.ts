@@ -57,15 +57,14 @@ export default function setupModal(ctrl: LobbyController) {
 }
 
 const views = {
-  hook: (ctrl: LobbyController): LooseVNodes => {
-    const hex = ctrl.setupCtrl.variant() === 'glinski';
-    return [
-      variantPicker(ctrl.setupCtrl),
-      timePickerAndSliders(ctrl.setupCtrl.setupClock(), 0),
-      hex ? hl('div', i18n.site.casual) : [gameModeButtons(ctrl), ratingView(ctrl), ratingDifferenceSliders(ctrl)],
-      colorButtons(ctrl.setupCtrl),
-    ];
-  },
+  hook: (ctrl: LobbyController): LooseVNodes => [
+    variantPicker(ctrl.setupCtrl),
+    timePickerAndSliders(ctrl.setupCtrl.setupClock(), 0),
+    gameModeButtons(ctrl),
+    ratingView(ctrl),
+    ratingDifferenceSliders(ctrl),
+    colorButtons(ctrl.setupCtrl),
+  ],
   friend: (ctrl: LobbyController): LooseVNodes => [
     variantPicker(ctrl.setupCtrl),
     fenInput(ctrl.setupCtrl),

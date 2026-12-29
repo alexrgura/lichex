@@ -31,18 +31,24 @@ final private[setup] class Processor(
       sri: lila.core.socket.Sri,
       sid: Option[SessionId],
       blocking: lila.core.pool.Blocking,
-      glinski: Boolean = false
+      glinski: Boolean = false,
+      glinskiPerf: Option[lila.core.perf.Perf] = None
   )(using me: Option[UserWithPerfs]): Fu[Processor.HookResult] =
     import Processor.HookResult.*
     config.hook(sri, me, sid, blocking) match
+      case Left(hook) if glinski && config.rated.yes &&
+          (!hook.isAuth || hook.lame || hook.clock.limitSeconds.value < 30 && hook.clock.incrementSeconds.value == 0 ||
+            hook.clock.limitSeconds.value == 0 && hook.clock.incrementSeconds.value < 2) =>
+        fuccess(Refused)
       case Left(hook) =>
         fuccess:
           val configured =
             if glinski then hook.copy(
               variant = chess.variant.Standard.id,
-              rated = chess.Rated.No,
+              rated = config.rated,
               color = lila.lobby.TriColor.Random,
-              glinski = true
+              glinski = true,
+              glinskiPerf = glinskiPerf
             )
             else hook
           Bus.pub(SetupBus.AddHook(configured))

@@ -9,11 +9,13 @@ import play.api.routing.Router
 import lila.app.*
 import lila.app.hex.{ Glinski, HexFen, HexGames, LecotEngine, ZeroEngine }
 import lila.db.dsl.*
+import lila.rating.Perf.given
+import scala.concurrent.duration.*
 
 final class HexRound(env: Env) extends LilaController(env):
 
   import Glinski.given
-  import HexGames.{ Clock, key, newGame }
+  import HexGames.{ Clock, key, newGame, ratedPlayers }
 
   private val games = env.hexGames.collection
   private lazy val engine = LecotEngine(
@@ -51,6 +53,7 @@ final class HexRound(env: Env) extends LilaController(env):
 
   val router: Router = Router.from:
     case Route("GET", "/hex") => index
+    case Route("GET", "/hex/rating") => rating
     case Route("GET", "/hex/analysis") => freeAnalysis
     case Route("POST", "/hex/analysis") => analysePosition
     case Route("POST", "/hex/analysis/engine") => engineAnalysis
@@ -189,11 +192,53 @@ final class HexRound(env: Env) extends LilaController(env):
 
   private def lobbyHost(doc: Bdoc) = doc.getAsOpt[Bdoc]("lobbyHost")
 
+  private def rating = Auth { _ ?=> me ?=>
+    env.hexGames.perf(me.userId).map { value =>
+      noStore(Ok(Json.obj("rating" -> (value.intRating.value * (if value.provisional.yes then -1 else 1)))))
+    }
+  }
+
   private def state(id: String) = Open:
     val token = req.headers.get("X-Hex-Seat")
-    games.find(bid(id)).one[Bdoc].map:
-      case Some(doc) => snapshot(doc, token, ctx.kid.no)
-      case None => NotFound
+    games.find(bid(id)).one[Bdoc].flatMap:
+      case Some(doc) =>
+        settleRating(doc).flatMap:
+          case true => games.find(bid(id)).one[Bdoc].map(updated => snapshot(updated.getOrElse(doc), token, ctx.kid.no))
+          case false => fuccess(snapshot(doc, token, ctx.kid.no))
+      case None => fuccess(NotFound)
+
+  if hexEnabled then
+    lila.common.LilaScheduler("HexRatings", _.Every(4.seconds), _.AtMost(20.seconds), _.Delay(7.seconds)):
+      games.find(bdoc("ratingDue" -> bdoc("$lte" -> nowMillis)))
+        .sort(bdoc("ratingDue" -> 1)).cursor[Bdoc]().list(40)
+        .flatMap(_.foldLeft(fuccess(()))((done, doc) => done.flatMap(_ => settleRating(doc).void)))
+
+  private def settleRating(doc: Bdoc): Fu[Boolean] =
+    if ratedPlayers(doc).isEmpty || doc.getAsOpt[Bdoc]("ratingResult").isDefined || playedPlies(doc) < 2 then
+      fuccess(false)
+    else
+      val position = readPosition(doc)
+      val clock = readClock(doc)
+      val now = nowMillis
+      val status = result(doc, position, clock, now)
+      if !Set("checkmate", "resigned", "timeout", "draw", "stalemate").contains(status) then fuccess(false)
+      else
+        val winner = status match
+          case "checkmate" | "timeout" | "stalemate" => Some(Glinski.opposite(position.turn))
+          case _ => doc.getAsOpt[String]("winner")
+        val fields =
+          if status == "timeout" then
+            val revision = doc.getAsOpt[Int]("revision").get
+            bdoc("ended" -> "timeout", "winner" -> winner, "revision" -> (revision + 1)) ++
+              clock.fold(bdoc())(c => bdoc("clock" -> c.freeze(position.turn, now).document))
+          else bdoc()
+        env.hexGames
+          .settle(doc, winner.map(side => chess.Color.fromWhite(side == "white")), status == "stalemate", fields)
+          .map(_ => true)
+          .recover { case scala.util.control.NonFatal(error) =>
+            lila.log("hex.rating").warn("Gliński rating settlement failed", error)
+            false
+          }
 
   private def replay(id: String, ply: Int) = Open:
     games.find(bid(id)).one[Bdoc].map:
@@ -308,7 +353,13 @@ final class HexRound(env: Env) extends LilaController(env):
             case 0 => current
             case 1 => current.copy(started = Some(now))
             case _ => current.afterMove(position.turn, now)
-          patch ++ bdoc("clock" -> nextClock.document)
+          val deadline = ratedPlayers(doc).flatMap { _ =>
+            nextClock.started.map { at =>
+              if Glinski.destinations(next).isEmpty then now
+              else at + nextClock.remaining(next.turn, next.turn, at)
+            }
+          }
+          patch ++ bdoc("clock" -> nextClock.document, "ratingDue" -> deadline)
         }
         val recorded = Glinski.recordedMove(position, submitted)
         val history = Json.stringify(clock.fold(recorded) { c =>
@@ -371,6 +422,8 @@ final class HexRound(env: Env) extends LilaController(env):
           case Some(_) if zeroLevel(doc).isDefined &&
               action.exists(a => a == "draw" || a == "takeback-yes" || a == "takeback-no") =>
             fuccess(BadRequest("Action is unavailable"))
+          case Some(_) if ratedPlayers(doc).isDefined && action.exists(a => a == "takeback-yes" || a == "takeback-no") =>
+            fuccess(BadRequest("Takebacks are unavailable in rated games"))
           case Some(color) if action.exists(a => a == "takeback-yes" || a == "takeback-no") =>
             takeback(doc, id, color, action.contains("takeback-yes"), revision, position, clock, now)
           case Some(color) =>
@@ -386,9 +439,10 @@ final class HexRound(env: Env) extends LilaController(env):
                 val ended = fields.getAsOpt[String]("ended").isDefined
                 val frozen = (if ended then clock else None)
                   .fold(fields)(c => fields ++ bdoc("clock" -> c.freeze(position.turn, now).document))
+                val ratingDue = Option.when(ended && !opening && ratedPlayers(doc).isDefined)(now)
                 games.update.one(
                   bdoc("_id" -> id, "revision" -> revision),
-                  bdoc("$set" -> (frozen ++ bdoc("revision" -> (revision + 1))))
+                  bdoc("$set" -> (frozen ++ bdoc("revision" -> (revision + 1), "ratingDue" -> ratingDue)))
                 ).map(outcome => if outcome.n == 1 then NoContent else Conflict("Position changed"))
 
   private case class TakebackOffer(color: String, targetPly: Int)
@@ -513,7 +567,10 @@ final class HexRound(env: Env) extends LilaController(env):
                 )
                 val link = bdoc("id" -> nextId, "white" -> white, "black" -> black)
                 // Publish the rematch only after the new round exists. A competing request may win the revision.
-                games.insert.one(next).flatMap: _ =>
+                val rating = ratedPlayers(doc).fold(fuccess(bdoc())) { players =>
+                  settleRating(doc).flatMap(_ => env.hexGames.ratedFields(chess.ByColor(players.black, players.white)))
+                }
+                rating.flatMap(fields => games.insert.one(next ++ fields)).flatMap: _ =>
                   games.update.one(
                     selector,
                     bdoc("$set" -> (bumped ++ bdoc("rematch" -> link)), "$unset" -> clearOffer)
@@ -577,9 +634,10 @@ final class HexRound(env: Env) extends LilaController(env):
 
   private def zeroLevel(doc: Bdoc) = doc.getAsOpt[Int]("zeroLevel")
 
-  private def seat(doc: Bdoc, token: Option[String]) =
+  private def seat(doc: Bdoc, token: Option[String])(using Context) =
     List("white", "black").find { color =>
       (zeroLevel(doc).isEmpty || color != guestColor(doc)) &&
+        ratedPlayers(doc).forall(players => ctx.userId.contains(players(chess.Color.fromWhite(color == "white")))) &&
         token.exists(t => doc.getAsOpt[String](color).contains(t))
     }
 
@@ -601,7 +659,7 @@ final class HexRound(env: Env) extends LilaController(env):
       }
       annotated.reverse ::: newer
 
-  private def snapshot(doc: Bdoc, token: Option[String], chatAllowed: Boolean): Result =
+  private def snapshot(doc: Bdoc, token: Option[String], chatAllowed: Boolean)(using Context): Result =
     val position = readPosition(doc)
     val color = seat(doc, token)
     val clock = readClock(doc)
@@ -628,9 +686,24 @@ final class HexRound(env: Env) extends LilaController(env):
         "running" -> (active && c.started.isDefined)
       )
     }
+    val startRatings = doc.getAsOpt[Bdoc]("ratingStart")
+    val ratingResult = doc.getAsOpt[Bdoc]("ratingResult")
+    val ratings = startRatings.map { start =>
+      JsObject(List("white", "black").flatMap { side =>
+        start.getAsOpt[lila.core.perf.Perf](side).map { rating =>
+          side -> Json.obj(
+            "rating" -> rating.intRating.value,
+            "provisional" -> rating.provisional.yes,
+            "diff" -> ratingResult.flatMap(_.getAsOpt[Int](s"${side}Diff"))
+          )
+        }
+      })
+    }
     def records(field: String): List[JsValue] = doc.getAsOpt[List[String]](field).toList.flatten.map(Json.parse)
     noStore(Ok(Json.obj(
       "position" -> position,
+      "rated" -> ratedPlayers(doc).isDefined,
+      "ratings" -> ratings,
       "revision" -> doc.getAsOpt[Int]("revision").get,
       "check" -> Glinski.inCheck(position, position.turn),
       "status" -> status,
@@ -651,7 +724,7 @@ final class HexRound(env: Env) extends LilaController(env):
       ),
       "drawOffer" -> doc.getAsOpt[String]("drawOffer"),
       "takebackOffer" -> color.filter(_ => active).flatMap(_ => readTakebackOffer(doc).map(_.color)),
-      "takebackable" -> (active && zeroLevel(doc).isEmpty && color.exists(takebackOfferable(doc, _, now))),
+      "takebackable" -> (active && ratedPlayers(doc).isEmpty && zeroLevel(doc).isEmpty && color.exists(takebackOfferable(doc, _, now))),
       "rematchOffer" -> color.flatMap(_ => doc.getAsOpt[String]("rematchOffer")),
       "rematch" -> rematch,
       "clock" -> timing,

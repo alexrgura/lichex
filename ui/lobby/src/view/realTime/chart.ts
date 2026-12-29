@@ -86,7 +86,7 @@ function renderHook(ctrl: LobbyController, hook: Hook): string {
   html += `<div>${hook.clock}</div>`;
   html +=
     hook.variant === 'glinski'
-      ? `<icon data-icon="${licon.Swords}"> ${glinskiName}</icon>`
+      ? `<icon data-icon="${licon.Swords}"> ${glinskiName} · ${i18n.site[hook.ra ? 'rated' : 'casual']}</icon>`
       : `<icon data-icon="${perfIcons[hook.perf]}"> ${i18n.site[hook.ra ? 'rated' : 'casual']}</icon>`;
   html += '</div></div>';
   return html;

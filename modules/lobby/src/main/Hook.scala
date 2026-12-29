@@ -25,7 +25,8 @@ case class Hook(
     ratingRange: RatingRange,
     createdAt: Instant,
     boardApi: Boolean,
-    glinski: Boolean = false
+    glinski: Boolean = false,
+    glinskiPerf: Option[lila.core.perf.Perf] = None
 ):
 
   val realVariant = Variant.orDefault(variant)
@@ -42,7 +43,7 @@ case class Hook(
       (userId.isEmpty || userId != h.userId)
 
   private def ratingRangeCompatibleWith(h: Hook) =
-    glinski || !isAuth || h.rating.so(ratingRangeOrDefault.contains)
+    !isAuth || h.rating.so(ratingRangeOrDefault.contains)
 
   lazy val manualRatingRange = isAuth.so(ratingRange.ifNotDefault)
 
@@ -55,7 +56,9 @@ case class Hook(
 
   lazy val perfType: PerfType = lila.rating.PerfType(realVariant, speed)
 
-  lazy val perf: Option[LobbyPerf] = if glinski then None else user.map(_.perfAt(perfType))
+  lazy val perf: Option[LobbyPerf] =
+    if glinski then glinskiPerf.map(p => LobbyPerf(p.intRating, p.provisional))
+    else user.map(_.perfAt(perfType))
   def rating: Option[IntRating] = perf.map(_.rating)
   def provisional = perf.forall(_.provisional.yes)
 

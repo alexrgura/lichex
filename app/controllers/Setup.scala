@@ -111,14 +111,16 @@ final class Setup(
                 else
                   for
                     me <- ctx.user.traverse(env.user.api.withPerfs)
-                    given Perf = me.fold(lila.rating.Perf.default)(_.perfs(userConfig.perfType))
+                    hexPerf <- if glinski then ctx.userId.traverse(env.hexGames.perf) else fuccess(None)
+                    given Perf = hexPerf.getOrElse(me.fold(lila.rating.Perf.default)(_.perfs(userConfig.perfType)))
                     blocking <- ctx.userId.so(env.relation.api.fetchBlocking)
                     res <- processor.hook(
                       userConfig.withinLimits,
                       sri,
                       req.sid,
                       lila.core.pool.Blocking(blocking),
-                      glinski = glinski
+                      glinski = glinski,
+                      glinskiPerf = hexPerf
                     )(using me)
                   yield hookResponse(res)
         )
