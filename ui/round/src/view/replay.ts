@@ -1,11 +1,16 @@
-import { h } from 'snabbdom';
-
 import { blurIfPrimaryClick, repeater } from 'lib';
 import { throttle } from 'lib/async';
 import { displayColumns } from 'lib/device';
 import { finished, aborted, userAnalysable, playable, capitalize } from 'lib/game';
 import { game as gameRoute } from 'lib/game/router';
 import viewStatus from 'lib/game/view/status';
+import {
+  roundIndexTag as indexTag,
+  roundMoveRows,
+  roundMovesTag as movesTag,
+  roundMoveTag as moveTag,
+  roundReplayTag as rmovesTag,
+} from 'lib/game/view/roundMoves';
 import { licon, type LiconKey } from 'lib/licon';
 import { addPointerListeners } from 'lib/pointer';
 import {
@@ -19,16 +24,11 @@ import {
 } from 'lib/view';
 
 import type RoundController from '../ctrl';
-import type { Step } from '../interfaces';
 import * as util from '../util';
 import boardMenu from './boardMenu';
 
 const scrollMax = 99999;
-const moveTag = 'aux8';
-const indexTag = 'UkxZ';
 const indexTagUC = indexTag.toUpperCase();
-const movesTag = 'DV2X';
-const rmovesTag = 'r7lV';
 const rbuttonsTag = 'MaXN';
 
 const autoScroll = throttle(100, (movesEl: HTMLElement, ctrl: RoundController) =>
@@ -52,16 +52,6 @@ const autoScroll = throttle(100, (movesEl: HTMLElement, ctrl: RoundController) =
     }
   }),
 );
-
-const renderDrawOffer = () => hl('draw', { attrs: { title: 'Draw offer' } }, '½?');
-
-const renderMove = (step: Step, curPly: number, orEmpty: boolean, drawOffers: Set<number>) =>
-  step
-    ? h(moveTag, { class: { bfCf: step.ply === curPly } }, [
-        step.san.startsWith('P') ? step.san.slice(1) : step.san,
-        drawOffers.has(step.ply) ? renderDrawOffer() : undefined,
-      ])
-    : orEmpty && h(moveTag, '…');
 
 export function renderResult(ctrl: RoundController): VNode | undefined {
   let result: string | undefined;
@@ -104,26 +94,9 @@ function renderMoves(ctrl: RoundController): LooseVNodes {
 
   if (typeof lastPly === 'undefined') return [];
 
-  const pairs: Array<Array<any>> = [];
-  let startAt = 1;
-  if (firstPly % 2 === 1) {
-    pairs.push([null, steps[1]]);
-    startAt = 2;
-  }
-  for (let i = startAt; i < steps.length; i += 2) pairs.push([steps[i], steps[i + 1]]);
-
-  const els: LooseVNodes = [];
+  const displayMoves = firstPly % 2 === 1 ? [null, ...steps.slice(1)] : steps.slice(1);
   const curPly = pending ? pending.ply : ctrl.ply;
-  for (let i = 0; i < pairs.length; i++) {
-    els.push(
-      h(indexTag, i + indexOffset),
-      renderMove(pairs[i][0], curPly, true, drawPlies),
-      renderMove(pairs[i][1], curPly, false, drawPlies),
-    );
-  }
-  els.push(renderResult(ctrl));
-
-  return els;
+  return [...roundMoveRows(displayMoves, indexOffset, curPly, drawPlies), renderResult(ctrl)];
 }
 
 export function analysisButton(ctrl: RoundController): LooseVNode {

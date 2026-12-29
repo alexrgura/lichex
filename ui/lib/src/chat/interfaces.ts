@@ -19,6 +19,7 @@ export interface ChatOpts {
   plugin?: ChatPlugin;
   positionRef?: PositionRef;
   kidMode: boolean;
+  sendText?: (text: string) => boolean;
 }
 
 // offers a button that prepends a reference to what the user is looking at

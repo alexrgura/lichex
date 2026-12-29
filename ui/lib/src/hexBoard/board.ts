@@ -1,0 +1,193 @@
+export type Cell = Readonly<{ q: number; r: number }>;
+export type CellKey = `${number},${number}`;
+export type Color = 'white' | 'black';
+export type Role = 'king' | 'queen' | 'rook' | 'bishop' | 'knight' | 'pawn';
+export type Piece = Readonly<{ color: Color; role: Role }>;
+export type Move = Readonly<{ from: CellKey; to: CellKey }>;
+
+export interface Position {
+  pieces: ReadonlyMap<CellKey, Piece>;
+  destinations: ReadonlyMap<CellKey, ReadonlySet<CellKey>>;
+  lastMove?: Move;
+}
+
+export interface BoardOptions {
+  orientation: Color;
+  pieceUrl: (piece: Piece) => string;
+  cellLabel?: (key: CellKey) => string;
+  onMove: (move: Move) => void;
+}
+
+const radius = 5;
+const size = 26;
+const width = Math.sqrt(3) * size;
+const svgNamespace = 'http://www.w3.org/2000/svg';
+
+export const cellKey = ({ q, r }: Cell): CellKey => `${q},${r}`;
+export const contains = ({ q, r }: Cell): boolean =>
+  Number.isInteger(q) && Number.isInteger(r) && Math.max(Math.abs(q), Math.abs(r), Math.abs(q + r)) <= radius;
+
+export const cells: readonly Cell[] = Array.from({ length: 11 }, (_, q) =>
+  Array.from({ length: 11 }, (_, r) => ({ q: q - radius, r: r - radius })),
+).flat().filter(contains);
+
+export function project({ q, r }: Cell, orientation: Color): { x: number; y: number } {
+  const sign = orientation === 'white' ? 1 : -1;
+  return { x: sign * size * 1.5 * r, y: -sign * width * (q + r / 2) };
+}
+
+export function cellAt(x: number, y: number, orientation: Color): Cell | undefined {
+  const sign = orientation === 'white' ? 1 : -1;
+  const fractionalR = x * sign / (size * 1.5);
+  const fractionalQ = -y * sign / width - fractionalR / 2;
+  const fractionalS = -fractionalQ - fractionalR;
+  let q = Math.round(fractionalQ);
+  let r = Math.round(fractionalR);
+  const s = Math.round(fractionalS);
+  const qError = Math.abs(q - fractionalQ);
+  const rError = Math.abs(r - fractionalR);
+  const sError = Math.abs(s - fractionalS);
+  if (qError > rError && qError > sError) q = -r - s;
+  else if (rError > sError) r = -q - s;
+  const cell = { q, r };
+  return contains(cell) ? cell : undefined;
+}
+
+const corners = Array.from({ length: 6 }, (_, i) => {
+  const angle = (i * 60) * Math.PI / 180;
+  return `${size * Math.cos(angle)},${size * Math.sin(angle)}`;
+}).join(' ');
+
+const bounds = 5 * width + width / 2 + 2;
+const height = 5 * size * 1.5 + size + 2;
+
+function svg<K extends keyof SVGElementTagNameMap>(name: K): SVGElementTagNameMap[K] {
+  return document.createElementNS(svgNamespace, name);
+}
+
+type CellView = { group: SVGGElement; image: SVGImageElement };
+const keyboardDirections: Record<string, Cell> = {
+  ArrowLeft: { q: 0, r: -1 },
+  ArrowRight: { q: 0, r: 1 },
+  ArrowUp: { q: 1, r: 0 },
+  ArrowDown: { q: -1, r: 0 },
+};
+
+export interface HexBoard {
+  setPosition: (next: Position) => void;
+  setOrientation: (next: Color) => void;
+  destroy: () => void;
+}
+
+export function mountHexBoard(host: HTMLElement, initial: Position, options: BoardOptions): HexBoard {
+  let orientation = options.orientation;
+  let position = initial;
+  let selected: CellKey | undefined;
+  const views = new Map<CellKey, CellView>();
+
+  const board = svg('svg');
+  board.classList.add('hex-board');
+  board.setAttribute('viewBox', `${-height} ${-bounds} ${height * 2} ${bounds * 2}`);
+  board.setAttribute('role', 'group');
+  board.setAttribute('aria-label', 'Hexagonal chessboard');
+
+  function render() {
+    const destinations = selected && position.destinations.get(selected);
+    for (const cell of cells) {
+      const key = cellKey(cell);
+      const { group, image } = views.get(key)!;
+      const { x, y } = project(cell, orientation);
+      group.setAttribute('transform', `translate(${x},${y})`);
+      const piece = position.pieces.get(key);
+      const isDestination = !!destinations && destinations.has(key);
+      const label = piece ? `${piece.color} ${piece.role}` : 'empty';
+      group.setAttribute('aria-label', `${options.cellLabel?.(key) ?? `Cell ${cell.q}, ${cell.r}`}: ${label}${isDestination ? ', legal destination' : ''}`);
+      group.setAttribute('aria-pressed', String(selected === key));
+      group.classList.toggle('hex-board__selected', selected === key);
+      group.classList.toggle('hex-board__destination', isDestination);
+      group.classList.toggle('hex-board__last', position.lastMove?.from === key || position.lastMove?.to === key);
+      if (piece) {
+        image.setAttribute('href', options.pieceUrl(piece));
+        image.removeAttribute('visibility');
+      } else {
+        image.removeAttribute('href');
+        image.setAttribute('visibility', 'hidden');
+      }
+    }
+  }
+
+  function activate(key: CellKey) {
+    if (selected && position.destinations.get(selected)?.has(key)) {
+      const from = selected;
+      selected = undefined;
+      render();
+      options.onMove({ from, to: key });
+    } else {
+      selected = selected !== key && position.pieces.has(key) && position.destinations.has(key) ? key : undefined;
+      render();
+    }
+  }
+
+  for (const cell of cells) {
+    const key = cellKey(cell);
+    const group = svg('g');
+    group.setAttribute('role', 'button');
+    group.setAttribute('tabindex', key === '0,0' ? '0' : '-1');
+    group.dataset.cell = key;
+    const tile = svg('polygon');
+    tile.setAttribute('points', corners);
+    tile.classList.add('hex-board__tile', `hex-board__tone-${((cell.q - cell.r) % 3 + 3) % 3}`);
+    const image = svg('image');
+    image.setAttribute('x', '-19');
+    image.setAttribute('y', '-19');
+    image.setAttribute('width', '38');
+    image.setAttribute('height', '38');
+    image.setAttribute('pointer-events', 'none');
+    const dot = svg('circle');
+    dot.setAttribute('r', '6');
+    dot.classList.add('hex-board__marker');
+    group.append(tile, image, dot);
+    views.set(key, { group, image });
+    group.addEventListener('focus', () => {
+      board.querySelector('[tabindex="0"]')?.setAttribute('tabindex', '-1');
+      group.setAttribute('tabindex', '0');
+    });
+    group.addEventListener('click', () => {
+      group.focus();
+      activate(key);
+    });
+    group.addEventListener('keydown', event => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        activate(key);
+      } else if (event.key === 'Escape') {
+        selected = undefined;
+        render();
+      } else {
+        const direction = keyboardDirections[event.key];
+        if (!direction) return;
+        event.preventDefault();
+        const sign = orientation === 'white' ? 1 : -1;
+        views.get(cellKey({ q: cell.q + sign * direction.q, r: cell.r + sign * direction.r }))?.group.focus();
+      }
+    });
+    board.append(group);
+  }
+  host.append(board);
+  render();
+
+  return {
+    setPosition(next: Position) {
+      position = next;
+      selected = undefined;
+      render();
+    },
+    setOrientation(next: Color) {
+      orientation = next;
+      render();
+    },
+    destroy() {
+      board.remove();
+    },
+  };
+}

@@ -51,6 +51,7 @@ export interface LobbyOpts {
   showRatings: boolean;
   data: LobbyData;
   bots?: boolean;
+  hexEnabled?: boolean;
 }
 
 export interface LobbyMe {
@@ -104,8 +105,10 @@ export interface PoolMember {
 export type PoolId = string;
 export type PoolRange = string;
 
+export type SetupVariant = VariantKey | 'glinski';
+
 export interface SetupStore {
-  variant: VariantKey;
+  variant: SetupVariant;
   fen: FEN;
   timeMode: TimeMode;
   gameMode: GameMode;

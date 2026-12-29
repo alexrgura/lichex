@@ -187,7 +187,11 @@ final class LilaComponents(
   private val reportRouter: _root_.router.report.Routes = wire[_root_.router.report.Routes]
   private val clasRouter: _root_.router.clas.Routes = wire[_root_.router.clas.Routes]
   private val teamRouter: _root_.router.team.Routes = wire[_root_.router.team.Routes]
-  val router: Router = wire[_root_.router.router.Routes]
+  val router: Router =
+    val mainRouter = wire[_root_.router.router.Routes]
+    if configuration.getOptional[Boolean]("hex.local.enabled").contains(true)
+    then new HexRound(env).router.orElse(mainRouter)
+    else mainRouter
 
   lila.common.Uptime.startedAt
   UiEnv.setEnv(env)

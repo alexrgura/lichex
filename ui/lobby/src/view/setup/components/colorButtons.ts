@@ -6,9 +6,10 @@ import { variantsWhereWhiteIsBetter } from '@/options';
 import type SetupController from '@/setupCtrl';
 
 export const colorButtons = ({ gameMode, gameType, variant, color }: SetupController) => {
+  const current = variant();
   const randomColorOnly =
     gameType === 'hook' ||
-    (gameType !== 'ai' && gameMode() === 'rated' && variantsWhereWhiteIsBetter.includes(variant()));
+    (gameType !== 'ai' && gameMode() === 'rated' && current !== 'glinski' && variantsWhereWhiteIsBetter.includes(current));
 
   return randomColorOnly
     ? undefined

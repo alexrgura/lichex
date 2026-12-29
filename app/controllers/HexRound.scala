@@ -1,0 +1,333 @@
+package controllers
+
+import java.util.UUID
+
+import play.api.libs.json.*
+import play.api.mvc.{ AnyContent, RequestHeader, Result }
+import play.api.routing.Router
+
+import lila.app.{ *, given }
+import lila.app.hex.Glinski
+import lila.core.config.CollName
+import lila.db.dsl.*
+
+final class HexRound(env: Env) extends LilaController(env):
+
+  import Glinski.given
+
+  private lazy val games = env.mongo.mainDb(CollName("local_hex_game"))
+
+  private object Route:
+    def unapply(request: RequestHeader): Some[(String, String)] = Some(request.method -> request.path)
+
+  private val gamePath = "/hex/game/([0-9a-f]{32})".r
+  private val statePath = "/hex/games/([0-9a-f]{32})".r
+  private val replayPath = "/hex/games/([0-9a-f]{32})/replay/([0-9]{1,6})".r
+  private val cancelPath = "/hex/games/([0-9a-f]{32})/cancel".r
+  private val joinPath = "/hex/games/([0-9a-f]{32})/join".r
+  private val chatPath = "/hex/games/([0-9a-f]{32})/chat".r
+  private val actionPath = "/hex/games/([0-9a-f]{32})/action".r
+  private val movePath = "/hex/games/([0-9a-f]{32})/move".r
+
+  val router: Router = Router.from:
+    case Route("GET", "/hex") => index
+    case Route("POST", "/hex/games") => create
+    case Route("GET", gamePath(id)) => game(id)
+    case Route("GET", statePath(id)) => state(id)
+    case Route("GET", replayPath(id, ply)) => replay(id, ply.toInt)
+    case Route("POST", joinPath(id)) => join(id)
+    case Route("POST", cancelPath(id)) => cancel(id)
+    case Route("POST", movePath(id)) => move(id)
+    case Route("POST", chatPath(id)) => chat(id)
+    case Route("POST", actionPath(id)) => gameAction(id)
+
+  private def key() = UUID.randomUUID().toString.replace("-", "")
+
+  private def index = Open:
+    Ok.page(views.hexRound.page(None))
+
+  private def game(id: String) = Open:
+    games.find(bid(id)).one[Bdoc].flatMap:
+      case Some(doc) =>
+        if doc.getAsOpt[Boolean]("joined").contains(true) then Ok.page(views.hexRound.page(Some(id)))
+        else
+          val clock = readClock(doc).map(c => s"${BigDecimal(c.initial / 60_000d).bigDecimal.stripTrailingZeros.toPlainString}+${c.increment / 1000}")
+          Ok.page(views.hexRound.waiting(id, clock))
+      case None => fuccess(NotFound)
+
+  private def create = OpenBody:
+    val json = reqBody.body match
+      case body: AnyContent => body.asJson.getOrElse(Json.obj())
+      case _ => Json.obj()
+    val minutes = (json \ "minutes").asOpt[Double].getOrElse(5d)
+    val increment = (json \ "increment").asOpt[Int].getOrElse(3)
+    val color = (json \ "color").asOpt[String].getOrElse("white")
+    if !minutes.isFinite || minutes < 0 || minutes > 180 || increment < 0 || increment > 180
+    then fuccess(BadRequest("Invalid time control"))
+    else if !Set("white", "black", "random").contains(color) then fuccess(BadRequest("Invalid color"))
+    else
+      val id = key()
+      val white = key()
+      val black = key()
+      val homeColor =
+        if color != "random" then color
+        else if java.util.concurrent.ThreadLocalRandom.current().nextBoolean() then "white"
+        else "black"
+      val guest = Glinski.opposite(homeColor)
+      val initial = math.round(minutes * 60_000)
+      val base = if initial == 0 then increment * 1000L else initial
+      val doc = bdoc(
+        "_id" -> id,
+        "white" -> white,
+        "black" -> black,
+        "joined" -> false,
+        "guest" -> guest,
+        "revision" -> 0,
+        "position" -> Json.stringify(Json.toJson(Glinski.initial))
+      )
+      val clock = bdoc("clock" -> bdoc("initial" -> initial, "white" -> base, "black" -> base, "increment" -> (increment * 1000L)))
+      games.insert.one(if base == 0 then doc else doc ++ clock).map: _ =>
+        val (hostSeat, invite) = if homeColor == "white" then white -> black else black -> white
+        noStore(Created(Json.obj(
+          "id" -> id,
+          "seat" -> hostSeat,
+          "invite" -> invite,
+          "white" -> Option.when(homeColor == "white")(hostSeat)
+        )))
+
+  private def state(id: String) = Open:
+    val token = req.headers.get("X-Hex-Seat")
+    games.find(bid(id)).one[Bdoc].map:
+      case Some(doc) => snapshot(doc, token, ctx.kid.no)
+      case None => NotFound
+
+  private def replay(id: String, ply: Int) = Open:
+    games.find(bid(id)).one[Bdoc].map:
+      case None => NotFound
+      case Some(doc) =>
+        val history = doc.getAsOpt[List[String]]("moves").getOrElse(Nil)
+        if ply > history.size then NotFound
+        else
+          val position = history.take(ply).foldLeft(Option(Glinski.initial)) { (current, json) =>
+            current.flatMap(pos => Glinski.replay(pos, Json.parse(json).as[Glinski.Move]))
+          }
+          position.fold(NotFound)(pos => noStore(Ok(Json.toJson(pos))))
+
+  private def join(id: String) = OpenBody:
+    val token = req.headers.get("X-Hex-Seat")
+    games.find(bid(id)).one[Bdoc].flatMap:
+      case Some(doc) if seat(doc, token).contains(guestColor(doc)) =>
+        val update =
+          if readClock(doc).isDefined then bset("joined" -> true, "clock.started" -> nowMillis)
+          else bset("joined" -> true)
+        if doc.getAsOpt[Boolean]("cancelled").contains(true) then fuccess(Conflict("Challenge canceled"))
+        else
+          games.update.one(
+            bdoc("_id" -> id, "joined" -> false, "cancelled" -> bdoc("$ne" -> true)),
+            update
+          ).map(result =>
+            if result.n == 1 || doc.getAsOpt[Boolean]("joined").contains(true) then NoContent
+            else Conflict("Challenge is no longer available")
+          )
+      case Some(_) => fuccess(Forbidden)
+      case None => fuccess(NotFound)
+
+  private def cancel(id: String) = OpenBody:
+    val token = req.headers.get("X-Hex-Seat")
+    games.find(bid(id)).one[Bdoc].flatMap:
+      case Some(doc) if seat(doc, token).exists(_ != guestColor(doc)) =>
+        games.update.one(
+          bdoc("_id" -> id, "joined" -> false, "cancelled" -> bdoc("$ne" -> true)),
+          bset("cancelled" -> true)
+        ).map(result => if result.n == 1 then NoContent else Conflict("Challenge is no longer available"))
+      case Some(_) => fuccess(Forbidden)
+      case None => fuccess(NotFound)
+
+  private def move(id: String) = OpenBodyOf(parse.json(4096)):
+    val token = req.headers.get("X-Hex-Seat")
+    val json = summon[BodyContext[JsValue]].body.body
+    val request =
+      for
+        revision <- (json \ "revision").asOpt[Int]
+        move <- json.asOpt[Glinski.Move]
+      yield (revision, move)
+    request match
+      case None => fuccess(BadRequest("Invalid move"))
+      case Some((revision, submitted)) =>
+        games.find(bid(id)).one[Bdoc].flatMap:
+          case None => fuccess(NotFound)
+          case Some(doc) =>
+            val position = readPosition(doc)
+            val color = seat(doc, token)
+            val now = nowMillis
+            val clock = readClock(doc)
+            if doc.getAsOpt[Int]("revision") != Some(revision) then fuccess(Conflict("Position changed"))
+            else if !color.contains(position.turn) then fuccess(Forbidden("It is not your turn"))
+            else if result(doc, position, clock, now) != "playing" then fuccess(Conflict("Game is not active"))
+            else Glinski.play(position, submitted) match
+              case None => fuccess(BadRequest("Illegal move"))
+              case Some(next) =>
+                val patch = bdoc(
+                  "position" -> Json.stringify(Json.toJson(next)),
+                  "revision" -> (revision + 1)
+                )
+                val update = clock.fold(patch) { current =>
+                  patch ++ bdoc("clock" -> current.afterMove(position.turn, now).document)
+                }
+                val history = Json.stringify(Json.toJson(submitted))
+                games.update.one(
+                  bdoc("_id" -> id, "revision" -> revision),
+                  bdoc("$set" -> update, "$unset" -> bdoc("drawOffer" -> true), "$push" -> bdoc("moves" -> history))
+                ).map(outcome => if outcome.n == 1 then NoContent else Conflict("Position changed"))
+
+  private def chat(id: String) = OpenBodyOf(parse.json(4096)):
+    val token = req.headers.get("X-Hex-Seat")
+    val text = (summon[BodyContext[JsValue]].body.body \ "text").asOpt[String].fold("")(_.trim)
+    if !ctx.kid.no then fuccess(Forbidden)
+    else if text.isEmpty || text.length > 140 then fuccess(BadRequest("Write a message of up to 140 characters"))
+    else
+      games.find(bid(id)).one[Bdoc].flatMap:
+        case None => fuccess(NotFound)
+        case Some(doc) =>
+          seat(doc, token) match
+            case None => fuccess(Forbidden)
+            case Some(_) if !doc.getAsOpt[Boolean]("joined").contains(true) => fuccess(Conflict("Waiting for Black"))
+            case Some(color) =>
+              val now = nowMillis
+              val field = s"lastChat.$color"
+              val message = Json.stringify(Json.obj("color" -> color, "text" -> text))
+              val allowed = List(
+                bdoc(field -> bdoc("$exists" -> false)),
+                bdoc(field -> bdoc("$lte" -> (now - 1000)))
+              )
+              val append = bdoc("chat" -> bdoc("$each" -> List(message), "$slice" -> -100))
+              games.update.one(
+                bdoc("_id" -> id, "$or" -> allowed),
+                bdoc("$set" -> bdoc(field -> now), "$push" -> append)
+              ).map { outcome =>
+                if outcome.n == 1 then NoContent else TooManyRequests("Wait a moment before sending another message")
+              }
+
+  private def gameAction(id: String) = OpenBodyOf(parse.json(4096)):
+    val token = req.headers.get("X-Hex-Seat")
+    val json = summon[BodyContext[JsValue]].body.body
+    games.find(bid(id)).one[Bdoc].flatMap:
+      case None => fuccess(NotFound)
+      case Some(doc) =>
+        val position = readPosition(doc)
+        val clock = readClock(doc)
+        val now = nowMillis
+        val revision = doc.getAsOpt[Int]("revision").get
+        val offer = doc.getAsOpt[String]("drawOffer")
+        seat(doc, token) match
+          case None => fuccess(Forbidden)
+          case Some(_) if !(json \ "revision").asOpt[Int].contains(revision) => fuccess(Conflict("Position changed"))
+          case Some(_) if result(doc, position, clock, now) != "playing" => fuccess(Conflict("Game is not active"))
+          case Some(color) =>
+            val changes = (json \ "action").asOpt[String] match
+              case Some("resign") => Some(bdoc("ended" -> "resigned", "winner" -> Glinski.opposite(color)))
+              case Some("draw") if offer.contains(Glinski.opposite(color)) => Some(bdoc("ended" -> "draw"))
+              case Some("draw") if offer.isEmpty => Some(bdoc("drawOffer" -> color))
+              case _ => None
+            changes match
+              case None => fuccess(BadRequest("Action is unavailable"))
+              case Some(fields) =>
+                val ended = fields.getAsOpt[String]("ended").isDefined
+                val frozen = (if ended then clock else None)
+                  .fold(fields)(c => fields ++ bdoc("clock" -> c.freeze(position.turn, now).document))
+                games.update.one(
+                  bdoc("_id" -> id, "revision" -> revision),
+                  bdoc("$set" -> (frozen ++ bdoc("revision" -> (revision + 1))))
+                ).map(outcome => if outcome.n == 1 then NoContent else Conflict("Position changed"))
+
+  private case class Clock(initial: Long, white: Long, black: Long, increment: Long, started: Option[Long]):
+    def remaining(color: String, turn: String, now: Long): Long =
+      val base = if color == "white" then white else black
+      val elapsed = if color == turn then started.fold(0L)(at => math.max(0L, now - at)) else 0L
+      math.max(0L, base - elapsed)
+
+    def freeze(turn: String, now: Long) =
+      copy(white = remaining("white", turn, now), black = remaining("black", turn, now), started = None)
+
+    def afterMove(turn: String, now: Long) =
+      val frozen = freeze(turn, now)
+      if turn == "white" then frozen.copy(white = frozen.white + increment, started = Some(now))
+      else frozen.copy(black = frozen.black + increment, started = Some(now))
+
+    def document =
+      val base = bdoc("initial" -> initial, "white" -> white, "black" -> black, "increment" -> increment)
+      started.fold(base)(at => base ++ bdoc("started" -> at))
+
+  private def readClock(doc: Bdoc): Option[Clock] =
+    doc.getAsOpt[Bdoc]("clock").flatMap { clock =>
+      for
+        white <- clock.getAsOpt[Long]("white")
+        black <- clock.getAsOpt[Long]("black")
+        increment <- clock.getAsOpt[Long]("increment")
+      yield Clock(clock.getAsOpt[Long]("initial").getOrElse(math.max(white, black)), white, black, increment, clock.getAsOpt[Long]("started"))
+    }
+
+  private def nowMillis = System.currentTimeMillis()
+
+  private def boardResult(position: Glinski.Position, moves: Map[String, List[String]]) =
+    if moves.nonEmpty then "playing"
+    else if Glinski.inCheck(position, position.turn) then "checkmate"
+    else "stalemate"
+
+  private def result(doc: Bdoc, position: Glinski.Position, clock: Option[Clock], now: Long): String =
+    if doc.getAsOpt[Boolean]("cancelled").contains(true) then "cancelled"
+    else if !doc.getAsOpt[Boolean]("joined").contains(true) then "waiting"
+    else doc.getAsOpt[String]("ended").getOrElse {
+      val status = boardResult(position, Glinski.destinations(position))
+      if status == "playing" && clock.exists(_.remaining(position.turn, position.turn, now) == 0)
+      then "timeout"
+      else status
+    }
+
+  private def guestColor(doc: Bdoc) = doc.getAsOpt[String]("guest").getOrElse("black")
+
+  private def seat(doc: Bdoc, token: Option[String]) =
+    List("white", "black").find(color => token.exists(t => doc.getAsOpt[String](color).contains(t)))
+
+  private def readPosition(doc: Bdoc) =
+    Json.parse(doc.getAsOpt[String]("position").get).as[Glinski.Position]
+
+  private def snapshot(doc: Bdoc, token: Option[String], chatAllowed: Boolean): Result =
+    val position = readPosition(doc)
+    val color = seat(doc, token)
+    val clock = readClock(doc)
+    val now = nowMillis
+    val status = result(doc, position, clock, now)
+    val active = status == "playing"
+    val moves = if active && color.contains(position.turn) then Glinski.destinations(position) else Map.empty[String, List[String]]
+    val winner =
+      if status == "checkmate" || status == "timeout" then Some(Glinski.opposite(position.turn))
+      else doc.getAsOpt[String]("winner")
+    val timing = clock.map { c =>
+      val stoppedByMove = status == "checkmate" || status == "stalemate"
+      val at = if stoppedByMove then c.started.getOrElse(now) else now
+      Json.obj(
+        "initial" -> c.initial,
+        "white" -> c.remaining("white", position.turn, at),
+        "black" -> c.remaining("black", position.turn, at),
+        "increment" -> c.increment,
+        "running" -> active
+      )
+    }
+    def records(field: String): List[JsValue] = doc.getAsOpt[List[String]](field).toList.flatten.map(Json.parse)
+    noStore(Ok(Json.obj(
+      "position" -> position,
+      "revision" -> doc.getAsOpt[Int]("revision").get,
+      "check" -> Glinski.inCheck(position, position.turn),
+      "status" -> status,
+      "winner" -> winner,
+      "seat" -> color,
+      "guest" -> guestColor(doc),
+      "drawOffer" -> doc.getAsOpt[String]("drawOffer"),
+      "clock" -> timing,
+      "moves" -> records("moves"),
+      "chat" -> JsArray(if chatAllowed && color.isDefined then records("chat") else Nil),
+      "destinations" -> moves
+    )))
+
+  private def noStore(result: Result) = result.withHeaders("Cache-Control" -> "no-store")

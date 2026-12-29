@@ -17,7 +17,8 @@ def home(homepage: Homepage)(using ctx: Context) =
         Json
           .obj(
             "data" -> data,
-            "showRatings" -> ctx.pref.showRatings
+            "showRatings" -> ctx.pref.showRatings,
+            "hexEnabled" -> env.config.getOptional[Boolean]("hex.local.enabled").contains(true)
           )
           .add("hasUnreadLichessMessage", hasUnreadLichessMessage)
           .add("playban", playban.map(lila.playban.TempBan.lobbyJson))

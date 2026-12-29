@@ -1,0 +1,578 @@
+import QRCode from 'qrcode';
+
+import { ChatCtrl } from 'lib/chat/chatCtrl';
+import { renderChat } from 'lib/chat/renderChat';
+import { ClockCtrl } from 'lib/game/clock/clockCtrl';
+import { renderClock } from 'lib/game/clock/clockView';
+import { confirmRoundAction, roundAction } from 'lib/game/view/roundAction';
+import { roundMoveRows, roundMovesTag, roundReplayTag } from 'lib/game/view/roundMoves';
+import { licon } from 'lib/licon';
+import { ShowClockTenths } from 'lib/prefs';
+import { bind, hl, mountApp } from 'lib/view';
+import { createHexChallenge, hexInviteKey, hexSeatKey } from 'lib/hexBoard/challenge';
+import { mountHexBoard } from 'lib/hexBoard/board';
+import type { CellKey, Color, Move, Piece, Position, Role } from 'lib/hexBoard/board';
+
+interface RoundPosition {
+  pieces: Record<CellKey, Piece>;
+  turn: Color;
+  lastMove?: Move;
+}
+
+type GameStatus = 'waiting' | 'playing' | 'checkmate' | 'stalemate' | 'timeout' | 'resigned' | 'draw' | 'cancelled';
+interface ClockState {
+  initial: number;
+  white: number;
+  black: number;
+  increment: number;
+  running: boolean;
+}
+interface ChatLine {
+  color: Color;
+  text: string;
+}
+interface RecordedMove extends Move {
+  promotion?: Role;
+}
+interface GameState {
+  position: RoundPosition;
+  revision: number;
+  check: boolean;
+  status: GameStatus;
+  seat: Color | null;
+  guest: Color;
+  winner: Color | null;
+  drawOffer: Color | null;
+  clock: ClockState | null;
+  moves: RecordedMove[];
+  chat: ChatLine[];
+  destinations: Record<CellKey, CellKey[]>;
+}
+
+const roleLetters: Record<Role, string> = {
+  king: 'K',
+  queen: 'Q',
+  rook: 'R',
+  bishop: 'B',
+  knight: 'N',
+  pawn: 'P',
+};
+
+function coordinate(key: CellKey): string {
+  const [q, r] = key.split(',').map(Number);
+  return 'abcdefghikl'[r + 5] + (q - Math.max(-5, -5 - r) + 1);
+}
+
+async function request(path: string, method: string, seat?: string, body?: object): Promise<Response> {
+  const headers = new Headers({ 'X-Requested-With': 'XMLHttpRequest' });
+  if (seat) headers.set('X-Hex-Seat', seat);
+  if (body) headers.set('Content-Type', 'application/json');
+  const response = await fetch(path, { method, headers, body: body ? JSON.stringify(body) : undefined });
+  if (!response.ok) throw new Error((await response.text()) || `Request failed (${response.status})`);
+  return response;
+}
+
+function setupCreate(button: HTMLButtonElement, status: HTMLElement): void {
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    try {
+      const [minutes, increment] = document.querySelector<HTMLSelectElement>('#hex-time')!.value.split('+').map(Number);
+      await createHexChallenge(minutes, increment, 'white');
+    } catch {
+      status.textContent = 'Could not create the game. Try again.';
+      button.disabled = false;
+    }
+  });
+}
+
+function readSeat(id: string): string | undefined {
+  const fragment = new URLSearchParams(location.hash.slice(1)).get('join');
+  if (fragment && /^[a-f0-9]{32}$/.test(fragment)) {
+    sessionStorage.setItem(hexSeatKey(id), fragment);
+    history.replaceState(null, '', location.pathname);
+  }
+  return sessionStorage.getItem(hexSeatKey(id)) ?? undefined;
+}
+
+function setupWaiting(id: string, status: HTMLElement, root: HTMLElement): void {
+  const endpoint = `/hex/games/${id}`;
+  const token = readSeat(id);
+  const invite = sessionStorage.getItem(hexInviteKey(id));
+  const hostPanel = root.querySelector<HTMLElement>('#hex-host-invite')!;
+  const cancelPanel = root.querySelector<HTMLElement>('#hex-cancel-wrap')!;
+  const acceptPanel = root.querySelector<HTMLElement>('#hex-accept-wrap')!;
+  const cancel = root.querySelector<HTMLButtonElement>('#hex-cancel')!;
+  const accept = root.querySelector<HTMLButtonElement>('#hex-accept')!;
+  const title = root.querySelector<HTMLElement>('#hex-challenge-title')!;
+  const color = root.querySelector<HTMLElement>('#hex-challenge-color')!;
+  let refreshing = false;
+
+  const timer = window.setInterval(() => void refresh(), 1000);
+
+  async function refresh(): Promise<void> {
+    if (refreshing) return;
+    refreshing = true;
+    try {
+      const state = (await (await request(endpoint, 'GET', token)).json()) as GameState;
+      if (state.status === 'cancelled') {
+        clearInterval(timer);
+        title.textContent = 'Challenge canceled';
+        hostPanel.hidden = cancelPanel.hidden = acceptPanel.hidden = true;
+        root.querySelector<HTMLElement>('#hex-challenge-cancelled')!.hidden = false;
+        status.textContent = '';
+        return;
+      }
+      if (state.status !== 'waiting') {
+        clearInterval(timer);
+        location.reload();
+        return;
+      }
+      const isHost = !!state.seat && state.seat !== state.guest;
+      const isGuest = !!state.seat && state.seat === state.guest;
+      const seat = state.seat ?? state.guest;
+      color.textContent = seat === 'white' ? i18n.site.white : i18n.site.black;
+      if (isHost && invite && hostPanel.hidden) {
+        const url = new URL(`/hex/game/${id}#join=${invite}`, location.origin).href;
+        const input = hostPanel.querySelector<HTMLInputElement>('.copy-me__target')!;
+        input.id = 'hex-invite-link';
+        input.value = url;
+        const qr = hostPanel.querySelector<HTMLCanvasElement>('#hex-invite-qr')!;
+        void QRCode.toCanvas(qr, url, { margin: 2, width: 150 });
+        hostPanel.hidden = false;
+      }
+      cancelPanel.hidden = !isHost;
+      acceptPanel.hidden = !isGuest;
+      if (!isHost) title.textContent = i18n.site.anonymous;
+      status.textContent = isHost
+        ? `Waiting for ${state.guest === 'white' ? 'White' : 'Black'} to join.`
+        : isGuest ? '' : 'Use the invitation link to join this challenge.';
+    } catch {
+      status.textContent = 'Reconnecting to the challenge…';
+    } finally {
+      refreshing = false;
+    }
+  }
+
+  async function act(button: HTMLButtonElement, action: 'join' | 'cancel'): Promise<void> {
+    if (button.disabled) return;
+    button.disabled = true;
+    try {
+      await request(`${endpoint}/${action}`, 'POST', token);
+      await refresh();
+    } catch (error) {
+      status.textContent = error instanceof Error ? error.message : 'The challenge is no longer available.';
+      button.disabled = false;
+    }
+  }
+
+  accept.addEventListener('click', () => void act(accept, 'join'));
+  cancel.addEventListener('click', () => void act(cancel, 'cancel'));
+  void refresh();
+}
+
+function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
+  const endpoint = `/hex/games/${id}`;
+  const token = readSeat(id);
+
+  let orientation: Color = 'white';
+  let state: GameState | undefined;
+  let busy = false;
+  let refreshing = false;
+  let clock: ClockCtrl | undefined;
+  let redrawClocks: Redraw[] = [];
+  let roomChat: ChatCtrl | undefined;
+  let sendingChat = false;
+  let chatDisplay = '';
+  let movesDisplay = '';
+  let confirming: 'draw' | 'resign' | undefined;
+  let replay: { ply: number; position: RoundPosition } | undefined;
+  let replayRequest = 0;
+  let pendingPromotion: Move | undefined;
+  const promotionPanel = document.querySelector<HTMLElement>('#hex-promotion-panel')!;
+  const chat = document.querySelector<HTMLElement>('#hex-chat')!;
+  const chatStatus = document.querySelector<HTMLElement>('#hex-chat-status')!;
+  const board = mountHexBoard(
+    document.querySelector<HTMLElement>('#hex-board')!,
+    { pieces: new Map(), destinations: new Map() },
+    {
+      orientation,
+      pieceUrl: ({ color, role }) => `/assets/piece/cburnett/${color[0]}${roleLetters[role]}.svg`,
+      cellLabel: coordinate,
+      onMove: move => void sendMove(move),
+    },
+  );
+  function flipBoard(): void {
+    orientation = orientation === 'white' ? 'black' : 'white';
+    board.setOrientation(orientation);
+    redrawClocks.forEach(redraw => redraw());
+    redrawPlayers.forEach(redraw => redraw());
+  }
+
+  const redrawPlayers = (['top', 'bottom'] as const).map(position =>
+    mountApp({
+      el: document.querySelector(`#hex-player-${position} > div`)!,
+      makeCtrl: redraw => redraw,
+      view: () => {
+        const color = position === 'bottom' ? orientation : orientation === 'white' ? 'black' : 'white';
+        const joined = color !== state?.guest || state.status !== 'waiting';
+        const label = color === 'white' ? 'White' : 'Black';
+        return hl(
+          `div.ruser.ruser-${position}.user-link`,
+          { class: { online: joined, offline: !joined } },
+          [hl('icon.line'), hl('name', joined ? label : `Waiting for ${label}`)],
+        );
+      },
+    }),
+  );
+
+  const redrawActions = mountApp({
+    el: document.querySelector('#hex-actions > div')!,
+    makeCtrl: redraw => redraw,
+    view: redraw => {
+      const active = !!state?.seat && state.status === 'playing';
+      const ownOffer = !!state?.drawOffer && state.drawOffer === state.seat;
+      const drawLabel = ownOffer ? 'Draw offered' : state?.drawOffer ? 'Accept draw' : 'Offer draw';
+      const changeConfirmation = (action?: 'draw' | 'resign') => {
+        confirming = action;
+        redraw();
+      };
+      return hl('div.ricons', [
+        hl('span.hex-mobile-flip', [
+          roundAction('flip', licon.Switch, i18n.site.flipBoard, () => true, flipBoard, site.blindMode),
+        ]),
+        active &&
+          (confirming
+            ? confirmRoundAction(
+                confirming === 'draw' ? 'draw-yes' : 'resign',
+                confirming === 'draw' ? licon.OneHalf : licon.FlagOutline,
+                confirming === 'draw' ? drawLabel : i18n.site.resign,
+                () => {
+                  void gameAction(confirming!);
+                  changeConfirmation();
+                },
+                () => changeConfirmation(),
+              )
+            : [
+                roundAction(
+                  'draw-yes',
+                  licon.OneHalf,
+                  drawLabel,
+                  () => !ownOffer,
+                  () => changeConfirmation('draw'),
+                  site.blindMode,
+                ),
+                roundAction('resign', licon.FlagOutline, i18n.site.resign, () => true, () => changeConfirmation('resign'), site.blindMode),
+              ]),
+      ]);
+    },
+  });
+
+  const redrawMoves = mountApp({
+    el: document.querySelector('#hex-moves > div')!,
+    makeCtrl: redraw => redraw,
+    view: () => {
+      const moves = state?.moves ?? [];
+      const ply = replay?.ply ?? moves.length;
+      const rows = moves.map((move, index) => ({
+        ply: index + 1,
+        san: `${coordinate(move.from)}–${coordinate(move.to)}${move.promotion ? '=' + roleLetters[move.promotion] : ''}`,
+      }));
+      const count = () => state?.moves.length ?? 0;
+      const current = () => replay?.ply ?? count();
+      const arrow = (
+        key: string,
+        icon: (typeof licon)[keyof typeof licon],
+        label: string,
+        target: () => number,
+      ) =>
+        roundAction(
+          key,
+          icon,
+          label,
+          () => target() >= 0 && target() <= count() && target() !== current(),
+          () => void goTo(target()),
+        );
+      const prev = () => arrow('prev', licon.JumpPrev, 'Previous move', () => current() - 1);
+      const next = () => arrow('next', licon.JumpNext, 'Next move', () => current() + 1);
+      return hl(roundReplayTag, [
+        hl('MaXN', [
+          hl('div.noop'),
+          arrow('first', licon.JumpFirst, 'First move', () => 0),
+          prev(),
+          next(),
+          arrow('last', licon.JumpLast, 'Last move', count),
+          roundAction('flip', licon.Switch, i18n.site.flipBoard, () => true, flipBoard, site.blindMode),
+        ]),
+        hl('div.col1-moves.hex-move-row', [
+          hl('span.hex-mobile-replay', [prev()]),
+          hl(roundMovesTag, {
+            attrs: { 'aria-label': 'Moves' },
+            hook: bind('click', event => {
+              const move = (event.target as HTMLElement).closest('aux8');
+              if (!move) return;
+              const index = Array.from(move.parentElement!.querySelectorAll('aux8')).indexOf(move);
+              if (index >= 0) void goTo(index + 1);
+            }),
+          }, roundMoveRows(rows, 1, ply, new Set())),
+          hl('span.hex-mobile-replay', [next()]),
+        ]),
+      ]);
+    },
+  });
+
+  function displayPosition(): void {
+    if (!state) return;
+    const shown = replay?.position ?? state.position;
+    const position: Position = {
+      pieces: new Map(Object.entries(shown.pieces) as [CellKey, Piece][]),
+      destinations: replay ? new Map() : new Map(
+        Object.entries(state.destinations).map(([key, keys]) => [key as CellKey, new Set(keys)]),
+      ),
+      lastMove: shown.lastMove,
+    };
+    board.setPosition(position);
+  }
+
+  async function goTo(ply: number): Promise<void> {
+    if (!state || ply < 0 || ply > state.moves.length) return;
+    const attempt = ++replayRequest;
+    if (ply === state.moves.length) replay = undefined;
+    else {
+      try {
+        const position = (await (await request(`${endpoint}/replay/${ply}`, 'GET')).json()) as RoundPosition;
+        if (attempt !== replayRequest) return;
+        replay = { ply, position };
+      } catch {
+        status.textContent = 'Could not load that move.';
+        return;
+      }
+    }
+    pendingPromotion = undefined;
+    promotionPanel.hidden = true;
+    displayPosition();
+    redrawMoves();
+  }
+
+  function updateClocks(next: GameState): void {
+    if (!next.clock) return;
+    const { initial, white, black, increment, running } = next.clock;
+    const label = document.querySelector<HTMLElement>('#hex-time-label')!;
+    const time = `${initial / 60000}+${increment / 1000}`;
+    if (label.textContent !== time) label.textContent = time;
+    const ticking = running ? next.position.turn : undefined;
+    const times = { white: white / 1000, black: black / 1000, ticking };
+    if (!clock) {
+      clock = new ClockCtrl(
+        { ...times, initial: initial / 1000, increment: increment / 1000, running, moretime: 0 },
+        {
+          clockTenths: Number(root.dataset.clockTenths) as ShowClockTenths,
+          clockBar: root.dataset.clockBar === 'true',
+        },
+        ticking,
+        {
+          onFlag: () => {
+            clock?.hardStopClock();
+            void refresh();
+          },
+          bothPlayersHavePlayed: () => (state?.moves.length ?? 0) > 1,
+          hasGoneBerserk: () => false,
+          alarmColor: next.seat ?? undefined,
+        },
+      );
+      const controller = clock;
+      redrawClocks = (['top', 'bottom'] as const).map(position => {
+        const container = document.querySelector<HTMLElement>(`#hex-clock-${position}`)!;
+        container.hidden = false;
+        return mountApp({
+          el: container.firstElementChild!,
+          makeCtrl: redraw => redraw,
+          view: () => {
+            const color = position === 'bottom' ? orientation : orientation === 'white' ? 'black' : 'white';
+            container.setAttribute('aria-label', color === 'white' ? 'White clock' : 'Black clock');
+            return renderClock(controller, color, position, () => []);
+          },
+        });
+      });
+    } else {
+      clock.setClock(times);
+      redrawClocks.forEach(redraw => redraw());
+    }
+  }
+
+  function sendChat(text: string): boolean {
+    if (sendingChat) return false;
+    sendingChat = true;
+    void request(`${endpoint}/chat`, 'POST', token, { text })
+      .then(() => {
+        chatStatus.textContent = '';
+        return refresh();
+      })
+      .catch(error => {
+        chatStatus.textContent = error instanceof Error ? error.message : 'Could not send the message.';
+        const input = chat.querySelector<HTMLInputElement>('.mchat__say');
+        if (input && !input.value) input.value = text;
+      })
+      .finally(() => (sendingChat = false));
+    return true;
+  }
+
+  function updateChat(next: GameState): void {
+    if (!next.seat || root.dataset.kid === 'true') return;
+    const writeable = next.status !== 'waiting';
+    const snapshot = JSON.stringify([writeable, next.chat]);
+    if (snapshot === chatDisplay) return;
+    chatDisplay = snapshot;
+    const lines = next.chat.map(message => ({ c: message.color, t: message.text, d: false }));
+    if (roomChat) {
+      roomChat.data.lines = lines;
+      roomChat.vm.writeable = writeable;
+      roomChat.redraw();
+      return;
+    }
+    chat.hidden = false;
+    roomChat = mountApp({
+      el: chat.firstElementChild!,
+      makeCtrl: redraw =>
+        new ChatCtrl(
+          {
+            data: {
+              id,
+              name: i18n.site.chatRoom,
+              lines,
+              resourceType: 'hex-game',
+              resourceId: `game:hex:${id}`,
+              loginRequired: false,
+              restricted: false,
+              opponentId: `hex:${id}`,
+            },
+            blind: site.blindMode,
+            writeable,
+            kobold: false,
+            timeout: false,
+            public: false,
+            permissions: {},
+            kidMode: false,
+            sendText: sendChat,
+          },
+          redraw,
+        ),
+      view: ctrl => renderChat(ctrl),
+    });
+  }
+
+  function render(next: GameState): void {
+    if (!state && next.seat === 'black') {
+      orientation = 'black';
+      board.setOrientation(orientation);
+    }
+    const boardChanged =
+      !state || state.revision !== next.revision || state.status !== next.status || state.seat !== next.seat;
+    state = next;
+    updateClocks(next);
+
+    if (boardChanged) {
+      pendingPromotion = undefined;
+      promotionPanel.hidden = true;
+      displayPosition();
+      redrawPlayers.forEach(redraw => redraw());
+      if (next.status !== 'playing') confirming = undefined;
+      redrawActions();
+    }
+    const moveText = JSON.stringify(next.moves);
+    if (moveText !== movesDisplay) {
+      movesDisplay = moveText;
+      redrawMoves();
+      const list = document.querySelector(roundMovesTag);
+      if (list) list.scrollTop = list.scrollHeight;
+    }
+    updateChat(next);
+  }
+
+  function describe(next: GameState): string {
+    const side = next.position.turn === 'white' ? 'White' : 'Black';
+    const opponent = next.position.turn === 'white' ? 'Black' : 'White';
+    const winner = next.winner === 'white' ? 'White' : 'Black';
+    if (next.status === 'waiting') return `Waiting for ${next.guest === 'white' ? 'White' : 'Black'} to join.`;
+    if (next.status === 'checkmate') return `Checkmate. ${winner} wins.`;
+    if (next.status === 'stalemate') return `Stalemate. ${opponent} scores ¾, ${side} scores ¼.`;
+    if (next.status === 'timeout') return `Time out. ${winner} wins.`;
+    if (next.status === 'resigned') return `Resignation. ${winner} wins.`;
+    if (next.status === 'draw') return 'Draw agreed.';
+    const turn = next.seat === next.position.turn ? 'Your turn' : `${side} to move`;
+    return next.check ? `${turn} · Check` : turn;
+  }
+
+  async function refresh(): Promise<void> {
+    if (refreshing) return;
+    refreshing = true;
+    try {
+      const next = (await (await request(endpoint, 'GET', token)).json()) as GameState;
+      if (state && next.revision < state.revision) return;
+      render(next);
+      status.textContent = describe(next);
+    } catch {
+      status.textContent = 'Reconnecting to the game…';
+    } finally {
+      refreshing = false;
+    }
+  }
+
+  document.querySelector('#hex-promote')!.addEventListener('click', () => {
+    if (!pendingPromotion) return;
+    const piece = document.querySelector<HTMLSelectElement>('#hex-promotion')!.value as Role;
+    void sendMove(pendingPromotion, piece);
+  });
+
+  document.querySelector('#hex-cancel-promotion')!.addEventListener('click', () => {
+    pendingPromotion = undefined;
+    promotionPanel.hidden = true;
+  });
+
+  async function sendMove(move: Move, promotion?: Role): Promise<void> {
+    if (!state || busy || replay || state.seat !== state.position.turn) return;
+    const piece = state.position.pieces[move.from];
+    const [q, r] = move.to.split(',').map(Number);
+    const nextQ = q + (piece?.color === 'white' ? 1 : -1);
+    if (!promotion && piece?.role === 'pawn' && Math.max(Math.abs(nextQ), Math.abs(r), Math.abs(nextQ + r)) > 5) {
+      pendingPromotion = move;
+      promotionPanel.hidden = false;
+      document.querySelector<HTMLSelectElement>('#hex-promotion')!.focus();
+      return;
+    }
+    pendingPromotion = undefined;
+    promotionPanel.hidden = true;
+    busy = true;
+    try {
+      await request(`${endpoint}/move`, 'POST', token, { ...move, promotion, revision: state.revision });
+      await refresh();
+    } catch {
+      status.textContent = 'The move was rejected. Refreshing the position…';
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function gameAction(action: 'resign' | 'draw'): Promise<void> {
+    if (!state || busy || !state.seat) return;
+    busy = true;
+    try {
+      await request(`${endpoint}/action`, 'POST', token, { action, revision: state.revision });
+      await refresh();
+    } catch {
+      status.textContent = 'That action is no longer available.';
+    } finally {
+      busy = false;
+    }
+  }
+
+  void refresh();
+  window.setInterval(() => void refresh(), 900);
+}
+
+const root = document.querySelector<HTMLElement>('#hex-round');
+const status = document.querySelector<HTMLElement>('#hex-status');
+if (root && status) {
+  if (root.dataset.game && root.dataset.waiting) setupWaiting(root.dataset.game, status, root);
+  else if (root.dataset.game) setupGame(root.dataset.game, status, root);
+  else setupCreate(document.querySelector<HTMLButtonElement>('#hex-create')!, status);
+}

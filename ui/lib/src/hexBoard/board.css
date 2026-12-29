@@ -1,0 +1,11 @@
+.hex-board { display: block; width: 100%; touch-action: manipulation; }
+.hex-board__tile { stroke: #282523; stroke-width: .65; }
+.hex-board__tone-0 { fill: var(--hex-light, #ead4ab); }
+.hex-board__tone-1 { fill: var(--hex-medium, #ae815d); }
+.hex-board__tone-2 { fill: var(--hex-dark, #795744); }
+.hex-board [role="button"] { cursor: pointer; outline: none; }
+.hex-board [role="button"]:focus-visible .hex-board__tile { stroke: #195b89; stroke-width: 3; }
+.hex-board__last .hex-board__tile { fill: #b4a85f; }
+.hex-board__selected .hex-board__tile { fill: #b8cf7b; stroke: #354827; stroke-width: 2; }
+.hex-board__marker { display: none; fill: #1e352c; opacity: .7; pointer-events: none; }
+.hex-board__destination .hex-board__marker { display: block; }

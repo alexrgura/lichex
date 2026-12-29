@@ -1,18 +1,28 @@
+import { licon } from 'lib/licon';
 import perfIcons from 'lib/game/perfIcons';
 import { dataIcon, enter, hl, onChange, option } from 'lib/view';
 
 import { variantsForGameType } from '@/options';
 import type SetupController from '@/setupCtrl';
+import type { SetupVariant } from '@/interfaces';
+
+const name = (variant: SetupVariant): string =>
+  variant === 'glinski' ? 'Gliński’s Hexagonal Chess' : i18n.variant[variant];
+const description = (variant: SetupVariant): string =>
+  variant === 'glinski' ? 'Play on a 91-cell hexagonal board' : i18n.variant[`${variant}Title`];
+const icon = (variant: SetupVariant) => dataIcon(variant === 'glinski' ? licon.Swords : perfIcons[variant]);
 
 export const variantPicker = (setupCtrl: SetupController) => {
+  const choices: SetupVariant[] = setupCtrl.gameType ? [...variantsForGameType(setupCtrl.gameType)] : [];
+  if (setupCtrl.hexAllowed()) choices.push('glinski');
   if (site.blindMode && setupCtrl.gameType) {
     return hl('div.variant.label-select', [
       hl('label', { attrs: { for: 'sf_variant' } }, i18n.site.variant),
       hl(
         'select#sf_variant',
-        { on: onChange(setupCtrl.variant) },
-        variantsForGameType(setupCtrl.gameType).map(variant =>
-          option(variant, setupCtrl.variant())(i18n.variant[variant]),
+        { on: onChange(setupCtrl.selectVariant) },
+        choices.map(variant =>
+          option(variant, setupCtrl.variant())(name(variant)),
         ),
       ),
     ]);
@@ -40,10 +50,10 @@ export const variantPicker = (setupCtrl: SetupController) => {
         attrs: { for: inputId },
       },
       [
-        hl('span.icon', { attrs: dataIcon(perfIcons[currentVariant]) }),
+        hl('span.icon', { attrs: icon(currentVariant) }),
         hl('div.text', [
-          hl('span.name', i18n.variant[currentVariant]),
-          hl('span.desc', i18n.variant[`${currentVariant}Title`]),
+          hl('span.name', name(currentVariant)),
+          hl('span.desc', description(currentVariant)),
         ]),
       ],
     ),
@@ -58,7 +68,7 @@ export const variantPicker = (setupCtrl: SetupController) => {
           'table',
           hl(
             'tbody',
-            variantsForGameType(setupCtrl.gameType).map(v =>
+            choices.map(v =>
               hl(
                 'tr.mselect__item',
                 {
@@ -66,19 +76,19 @@ export const variantPicker = (setupCtrl: SetupController) => {
                   attrs: { tabindex: '0' },
                   on: {
                     click: () => {
-                      setupCtrl.variant(v);
+                      setupCtrl.selectVariant(v);
                       updateCheckboxAndToggle();
                     },
                     keydown: enter(() => {
-                      setupCtrl.variant(v);
+                      setupCtrl.selectVariant(v);
                       updateCheckboxAndToggle();
                     }),
                   },
                 },
                 [
-                  hl('td.icon', hl('span', { attrs: dataIcon(perfIcons[v]) })),
-                  hl('td.name', i18n.variant[v]),
-                  hl('td.desc', i18n.variant[`${v}Title`]),
+                  hl('td.icon', hl('span', { attrs: icon(v) })),
+                  hl('td.name', name(v)),
+                  hl('td.desc', description(v)),
                 ],
               ),
             ),

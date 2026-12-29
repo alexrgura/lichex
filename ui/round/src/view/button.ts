@@ -3,6 +3,7 @@ import type { VNode, Hooks } from 'snabbdom';
 import { finished, aborted, replayable, rematchable, moretimeable, type PlayerUser } from 'lib/game';
 import type { ClockData } from 'lib/game/clock/clockCtrl';
 import { game as gameRoute } from 'lib/game/router';
+import { confirmRoundAction, roundAction } from 'lib/game/view/roundAction';
 import { licon, type LiconValue } from 'lib/licon';
 import { pubsub } from 'lib/pubsub';
 import {
@@ -11,7 +12,6 @@ import {
   type LooseVNode,
   hl,
   bind,
-  bindClickAndFocus,
   onInsert,
   dataIcon,
 } from 'lib/view';
@@ -121,15 +121,13 @@ export function standard(
   // disabled if condition callback is provided and is falsy
   const enabled = () => !condition || condition(ctrl.data).enabled;
   const hintFn = () => condition?.(ctrl.data)?.overrideHint || hint;
-  return hl(
-    'button.fbt.' + socketMsg,
-    {
-      attrs: { disabled: !enabled(), ...(!ctrl.nvui ? { title: hintFn() } : {}) },
-      hook: bind('click', () => {
-        if (enabled()) onclick ? onclick() : ctrl.socket.sendLoading(socketMsg);
-      }),
-    },
-    ctrl.nvui ? [hintFn()] : [hl('span', { attrs: dataIcon(icon) })],
+  return roundAction(
+    socketMsg,
+    icon,
+    hintFn(),
+    enabled,
+    () => (onclick ? onclick() : ctrl.socket.sendLoading(socketMsg)),
+    !!ctrl.nvui,
   );
 }
 
@@ -157,29 +155,11 @@ export function opponentGone(ctrl: RoundController): LooseVNode {
         );
 }
 
-const fbtCancel = (f: (v: boolean) => void) =>
-  hl('button.fbt.no', {
-    attrs: { title: i18n.site.cancel, 'data-icon': licon.X },
-    hook: bind('click', () => f(false)),
-  });
-
 export const resignConfirm = (ctrl: RoundController): VNode =>
-  hl('div.act-confirm', [
-    hl('button.fbt.yes', {
-      attrs: { title: i18n.site.resign, 'data-icon': licon.FlagOutline },
-      hook: bindClickAndFocus(() => ctrl.resign(true)),
-    }),
-    fbtCancel(ctrl.resign),
-  ]);
+  confirmRoundAction('', licon.FlagOutline, i18n.site.resign, () => ctrl.resign(true), () => ctrl.resign(false));
 
 export const drawConfirm = (ctrl: RoundController): VNode =>
-  hl('div.act-confirm', [
-    hl('button.fbt.yes.draw-yes', {
-      attrs: { title: i18n.site.offerDraw, 'data-icon': licon.OneHalf },
-      hook: bindClickAndFocus(() => ctrl.offerDraw(true)),
-    }),
-    fbtCancel(ctrl.offerDraw),
-  ]);
+  confirmRoundAction('draw-yes', licon.OneHalf, i18n.site.offerDraw, () => ctrl.offerDraw(true), () => ctrl.offerDraw(false));
 
 export const claimThreefold = (ctrl: RoundController, condition: (d: RoundData) => ButtonState): VNode =>
   hl(

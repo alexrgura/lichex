@@ -3,18 +3,19 @@ import { INITIAL_FEN } from 'chessops/fen';
 import { type Prop, propWithEffect, toggle } from 'lib';
 import { debounce } from 'lib/async';
 import { variants } from 'lib/game/perf';
+import { createHexChallenge } from 'lib/hexBoard/challenge';
 import type { ColorChoice, ColorProp } from 'lib/setup/color';
-import { timeModes, timeControlFromStoredValues, type TimeControl } from 'lib/setup/timeControl';
+import { timeModes, timeControlFromStoredValues, TimeControl } from 'lib/setup/timeControl';
 import { storedJsonProp } from 'lib/storage';
 import { alert, type Dialog } from 'lib/view';
 import * as xhr from 'lib/xhr';
 
 import type LobbyController from './ctrl';
-import type { ForceSetupOptions, GameMode, GameType, PoolMember, SetupStore } from './interfaces';
+import type { ForceSetupOptions, GameMode, GameType, PoolMember, SetupStore, SetupVariant } from './interfaces';
 import setupModal from './view/setup/modal';
 
-const getPerf = (variant: VariantKey, tc: TimeControl): Perf =>
-  variant !== 'standard' && variant !== 'fromPosition' ? variant : tc.speed();
+const getPerf = (variant: SetupVariant, tc: TimeControl): Perf =>
+  variant === 'standard' || variant === 'fromPosition' || variant === 'glinski' ? tc.speed() : variant;
 
 export default class SetupController {
   store: Record<GameType, Prop<SetupStore>>;
@@ -27,7 +28,7 @@ export default class SetupController {
   forced?: ForceSetupOptions;
 
   // Store props
-  variant: Prop<VariantKey>;
+  variant: Prop<SetupVariant>;
   fen: Prop<string>;
   gameMode: Prop<GameMode>;
   ratingMin: Prop<number>;
@@ -66,11 +67,15 @@ export default class SetupController {
   private readonly loadPropsFromStore = (forceOptions?: ForceSetupOptions) => {
     const storeProps = this.store[this.gameType!]();
     // Load props from the store, but override any store values with values found in forceOptions
-    this.variant = propWithEffect(forceOptions?.variant || storeProps.variant, this.onDropdownChange);
+    const requestedVariant = forceOptions?.variant || storeProps.variant;
+    const variant = requestedVariant === 'glinski' && !this.hexAllowed() ? 'standard' : requestedVariant;
+    const storedTimeMode = forceOptions?.timeMode || storeProps.timeMode;
+    const timeMode = variant === 'glinski' && storedTimeMode === 'correspondence' ? 'unlimited' : storedTimeMode;
+    this.variant = propWithEffect(variant, this.onDropdownChange);
     this.fen = this.propWithApply(forceOptions?.fen || storeProps.fen);
     const canChangeTimeMode = !!this.root.me || this.gameType !== 'hook';
     this.timeControl = timeControlFromStoredValues(
-      propWithEffect(forceOptions?.timeMode || storeProps.timeMode, this.onDropdownChange),
+      propWithEffect(timeMode, this.onDropdownChange),
       canChangeTimeMode ? timeModes : ['realTime'],
       forceOptions?.time ?? storeProps.time,
       forceOptions?.increment ?? storeProps.increment,
@@ -212,7 +217,26 @@ export default class SetupController {
       );
   }, 300);
 
+  hexAllowed = (): boolean =>
+    !!this.root.opts.hexEnabled && this.gameType === 'friend' && !this.friendUser && !this.forced?.variant;
+
+  selectVariant = (variant: SetupVariant): void => {
+    if (variant === 'glinski') {
+      if (!this.hexAllowed()) return;
+      if (this.timeControl.mode() === 'correspondence') this.timeControl.mode('unlimited');
+    }
+    this.variant(variant);
+  };
+
+  friendClock = (): TimeControl => {
+    const tc = this.timeControl;
+    return this.variant() === 'glinski'
+      ? new TimeControl(tc.mode, ['unlimited', 'realTime'], tc.timeV, tc.incrementV, tc.daysV, tc.presets)
+      : tc;
+  };
+
   ratedModeDisabled = () =>
+    this.variant() === 'glinski' ||
     // anonymous games cannot be rated
     !this.root.me ||
     this.timeControl.mode() === 'unlimited' ||
@@ -289,6 +313,20 @@ export default class SetupController {
 
   submit = async () => {
     const color = this.color();
+    if (this.variant() === 'glinski') {
+      if (!this.hexAllowed() || !this.valid() || this.loading) return;
+      this.loading = true;
+      this.dialog?.redraw();
+      try {
+        const timed = this.timeControl.isRealTime();
+        await createHexChallenge(timed ? this.timeControl.time() : 0, timed ? this.timeControl.increment() : 0, color);
+      } catch (_) {
+        this.loading = false;
+        this.dialog?.redraw();
+        await alert('Could not create the hexagonal game. Please try again.');
+      }
+      return;
+    }
     const poolMember = this.hookToPoolMember(color);
     if (poolMember) {
       this.root.enterPool(poolMember);

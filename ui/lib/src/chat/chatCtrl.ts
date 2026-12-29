@@ -70,7 +70,7 @@ export class ChatCtrl {
       redraw: this.redraw,
     });
 
-    if (opts.kidMode) return;
+    if (opts.kidMode || opts.sendText) return;
 
     this.instanciateModeration();
 
@@ -111,6 +111,7 @@ export class ChatCtrl {
       alert('Max length: 140 chars. ' + text.length + ' chars used.');
       return false;
     }
+    if (this.opts.sendText) return this.opts.sendText(text);
     pubsub.emit('socket.send', 'talk', text);
     return true;
   };
