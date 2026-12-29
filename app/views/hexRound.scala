@@ -93,10 +93,17 @@ object hexRound:
         )
 
 
-  def analysis(gameId: Option[String], moves: List[JsObject], fen: Option[String], engine: Boolean)(using ctx: Context) =
+  def analysis(
+      gameId: Option[String],
+      moves: List[JsObject],
+      fen: Option[String],
+      engine: Boolean,
+      zero: Boolean
+  )(using ctx: Context) =
     Page(s"${trans.site.analysis.txt()} • Gliński’s Hexagonal Chess")
       .css("analyse.free", "analyse.hex")
       .js(Esm("analyse.hex"))
+      .csp(_.withWebAssembly)
       .i18n(_.study)
       .flag(_.noRobots)
       .flag(_.zoom):
@@ -105,7 +112,8 @@ object hexRound:
           id := "hex-analysis",
           attr("data-moves") := Json.stringify(Json.toJson(moves)),
           attr("data-fen") := fen.getOrElse(""),
-          attr("data-engine") := engine.toString
+          attr("data-engine") := engine.toString,
+          attr("data-zero") := zero.toString
         )(
           div(cls := "analyse__board main-board", id := "hex-analysis-board"),
           div(id := "hex-analysis-controls"),

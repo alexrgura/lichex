@@ -42,6 +42,17 @@
     }
   }
 
+  &__engine-picker {
+    align-items: center;
+    padding-inline: 0.6rem;
+    border-bottom: $border;
+
+    select {
+      flex: 1;
+      min-width: 0;
+    }
+  }
+
   &__engine {
     .ceval .fbt {
       padding-inline: 0.65rem;

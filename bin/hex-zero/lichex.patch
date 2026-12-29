@@ -1,0 +1,361 @@
+diff --git a/bindings/wasm/Cargo.toml b/bindings/wasm/Cargo.toml
+index 727fe69..dfe183f 100644
+--- a/bindings/wasm/Cargo.toml
++++ b/bindings/wasm/Cargo.toml
+@@ -9,8 +9,11 @@ repository.workspace = true
+ [lib]
+ crate-type = ["cdylib", "rlib"]
+
++[features]
++model = ["hexchess-engine/tract"]
++
+ [dependencies]
+-hexchess-engine = { path = "../../engine", features = ["tract"] }
++hexchess-engine = { path = "../../engine" }
+ wasm-bindgen = "0.2"
+ serde = { version = "1", features = ["derive"] }
+ serde-wasm-bindgen = "0.6"
+diff --git a/bindings/wasm/src/lib.rs b/bindings/wasm/src/lib.rs
+index 8c4642c..e40e9e1 100644
+--- a/bindings/wasm/src/lib.rs
++++ b/bindings/wasm/src/lib.rs
+@@ -4,6 +4,8 @@ use wasm_bindgen::prelude::*;
+
+ use hexchess_engine::board::{self, PieceKind};
+ use hexchess_engine::game::GameState;
++use hexchess_engine::hex_fen;
++#[cfg(feature = "model")]
+ use hexchess_engine::inference::TractEvaluator;
+ use hexchess_engine::mcts::{DirichletConfig, HeuristicEvaluator, MctsSearch};
+ use hexchess_engine::movegen::{self, Move as EngineMove};
+@@ -89,6 +91,18 @@ impl Game {
+         }
+     }
+
++    /// Load a file-major Gliński FEN.
++    #[wasm_bindgen(js_name = "fromFen")]
++    pub fn from_fen(fen: &str) -> Result<Game, JsError> {
++        let board = hex_fen::read(fen).map_err(JsError::new)?;
++        Ok(Game { state: GameState::from_board(board) })
++    }
++
++    /// Export the current position as a file-major Gliński FEN.
++    pub fn fen(&self) -> String {
++        hex_fen::write(&self.state.board)
++    }
++
+     /// Deep copy of this game.
+     #[wasm_bindgen(js_name = "clone")]
+     pub fn clone_game(&self) -> Game {
+@@ -307,6 +321,7 @@ impl AiPlayer {
+
+     /// Create an AI player that uses a neural-network model.
+     /// `model_bytes` should be the contents of an ONNX model file.
++    #[cfg(feature = "model")]
+     #[wasm_bindgen(js_name = "withModel")]
+     pub fn with_model(simulations: u32, model_bytes: &[u8]) -> Result<AiPlayer, JsError> {
+         let evaluator = TractEvaluator::from_bytes(model_bytes)
+diff --git a/engine/src/board.rs b/engine/src/board.rs
+index 96ddf2f..ea1dd80 100644
+--- a/engine/src/board.rs
++++ b/engine/src/board.rs
+@@ -442,8 +442,8 @@ pub static ZOBRIST: LazyLock<ZobristKeys> = LazyLock::new(ZobristKeys::generate)
+ pub struct Board {
+     pub cells: [Cell; NUM_CELLS],
+     pub side_to_move: Color,
+-    pub halfmove_clock: u16,
+-    pub fullmove_number: u16,
++    pub halfmove_clock: u32,
++    pub fullmove_number: u32,
+     pub en_passant: Option<HexCoord>,
+     pub zobrist_hash: u64,
+     pub white_king: HexCoord,
+@@ -561,11 +561,11 @@ impl Board {
+         );
+         // Queen
+         board.place(
+-            HexCoord::new(1, 4),
++            HexCoord::new(-1, 5),
+             Piece::new(PieceKind::Queen, Color::Black),
+         );
+         // King
+-        let bk = HexCoord::new(-1, 5);
++        let bk = HexCoord::new(1, 4);
+         board.place(bk, Piece::new(PieceKind::King, Color::Black));
+         board.black_king = bk;
+
+@@ -593,7 +593,7 @@ impl Board {
+     }
+
+     /// Recompute the full Zobrist hash from scratch (used during init).
+-    fn compute_zobrist(&self) -> u64 {
++    pub(crate) fn compute_zobrist(&self) -> u64 {
+         let mut h: u64 = 0;
+         for (idx, cell) in self.cells.iter().enumerate() {
+             if let Some(piece) = cell {
+@@ -958,7 +958,7 @@ mod tests {
+     fn test_initial_kings() {
+         let board = Board::new();
+         assert_eq!(board.white_king, HexCoord::new(1, -5));
+-        assert_eq!(board.black_king, HexCoord::new(-1, 5));
++        assert_eq!(board.black_king, HexCoord::new(1, 4));
+
+         // Verify the king is actually there
+         let wk = board.get(board.white_king);
+@@ -1058,10 +1058,9 @@ mod tests {
+     #[test]
+     fn test_position_symmetry() {
+         let board = Board::new();
+-        // For each white piece at (q, r), there should be the same kind of
+-        // black piece at (-q, -r).
++        // Across the board, each black piece is on the same file as its white counterpart.
+         for (coord, piece) in board.all_pieces(Color::White) {
+-            let mirror = HexCoord::new(-coord.q, -coord.r);
++            let mirror = HexCoord::new(coord.q, -coord.q - coord.r);
+             let mirrored = board.get(mirror);
+             assert_eq!(
+                 mirrored,
+@@ -1144,7 +1143,7 @@ mod tests {
+     fn test_king_pos() {
+         let board = Board::new();
+         assert_eq!(board.king_pos(Color::White), HexCoord::new(1, -5));
+-        assert_eq!(board.king_pos(Color::Black), HexCoord::new(-1, 5));
++        assert_eq!(board.king_pos(Color::Black), HexCoord::new(1, 4));
+     }
+
+     #[test]
+diff --git a/engine/src/game.rs b/engine/src/game.rs
+index d8e9970..fd8acd4 100644
+--- a/engine/src/game.rs
++++ b/engine/src/game.rs
+@@ -38,7 +38,7 @@ impl GameStatus {
+ struct UndoInfo {
+     mv: Move,
+     en_passant: Option<HexCoord>, // en-passant state *before* this move
+-    halfmove_clock: u16,          // halfmove clock *before* this move
++    halfmove_clock: u32,          // halfmove clock *before* this move
+     zobrist_hash: u64,            // zobrist hash *before* this move
+ }
+
+diff --git a/engine/src/hex_fen.rs b/engine/src/hex_fen.rs
+new file mode 100644
+index 0000000..b6fa9e7
+--- /dev/null
++++ b/engine/src/hex_fen.rs
+@@ -0,0 +1,191 @@
++use crate::board::{Board, Color, HexCoord, Piece, PieceKind};
++use crate::movegen;
++
++const FILES: &str = "abcdefghikl";
++
++fn file_cells(file: usize) -> impl Iterator<Item = HexCoord> {
++    let q = file as i8 - 5;
++    ((-5i8).max(-5 - q)..=5i8.min(5 - q)).filter_map(move |r| {
++        let cell = HexCoord::new(q, r);
++        cell.is_valid().then_some(cell)
++    })
++}
++
++pub fn read(fen: &str) -> Result<Board, &'static str> {
++    if fen.len() > 256 || !fen.is_ascii() {
++        return Err("Invalid hex FEN");
++    }
++    let fields: Vec<_> = fen.split_ascii_whitespace().collect();
++    let [placement, side, ep, half, full] = fields.as_slice() else {
++        return Err("A hex FEN has five fields");
++    };
++    let files: Vec<_> = placement.split('/').collect();
++    if files.len() != FILES.len() {
++        return Err("A hex FEN has eleven files");
++    }
++    let mut board = Board::empty();
++    board.side_to_move = match *side {
++        "w" => Color::White,
++        "b" => Color::Black,
++        _ => return Err("Invalid side to move"),
++    };
++    let counter = |s: &str| s.parse::<u32>().ok().filter(|&n| n <= 999_999_999);
++    board.halfmove_clock = counter(half).ok_or("Invalid halfmove clock")?;
++    board.fullmove_number = counter(full)
++        .filter(|&n| n > 0)
++        .ok_or("Invalid fullmove number")?;
++    let mut kings = [0, 0];
++    let mut counts = [0, 0];
++    for (file, text) in files.iter().enumerate() {
++        let cells: Vec<_> = file_cells(file).collect();
++        let mut rank = 0;
++        let mut chars = text.chars().peekable();
++        while let Some(ch) = chars.next() {
++            if let Some(mut n) = ch.to_digit(10) {
++                if n == 0 {
++                    return Err("Empty square counts must be positive");
++                }
++                while let Some(d) = chars.peek().and_then(|c| c.to_digit(10)) {
++                    chars.next();
++                    n = n * 10 + d;
++                    if n > 11 {
++                        return Err("Invalid hex FEN file length");
++                    }
++                }
++                rank += n as usize;
++            } else {
++                let kind = match ch.to_ascii_lowercase() {
++                    'p' => PieceKind::Pawn,
++                    'n' => PieceKind::Knight,
++                    'b' => PieceKind::Bishop,
++                    'r' => PieceKind::Rook,
++                    'q' => PieceKind::Queen,
++                    'k' => PieceKind::King,
++                    _ => return Err("Invalid piece"),
++                };
++                let color = if ch.is_ascii_uppercase() {
++                    Color::White
++                } else {
++                    Color::Black
++                };
++                let cell = *cells.get(rank).ok_or("Invalid hex FEN file length")?;
++                if kind == PieceKind::Pawn
++                    && cell
++                        .step(0, if color == Color::White { 1 } else { -1 })
++                        .is_none()
++                {
++                    return Err("A pawn on the promotion edge must be promoted");
++                }
++                counts[color.index()] += 1;
++                if kind == PieceKind::King {
++                    kings[color.index()] += 1;
++                }
++                board.set(cell, Some(Piece::new(kind, color)));
++                rank += 1;
++            }
++            if rank > cells.len() {
++                return Err("Invalid hex FEN file length");
++            }
++        }
++        if rank != cells.len() {
++            return Err("Invalid hex FEN file length");
++        }
++    }
++    if kings != [1, 1] || counts.into_iter().any(|count| count > 18) {
++        return Err("Invalid piece count");
++    }
++    let opponent = board.side_to_move.opponent();
++    if *ep != "-" {
++        let target = HexCoord::from_notation(ep).ok_or("Invalid en passant target")?;
++        let step = if opponent == Color::White { 1 } else { -1 };
++        let pawn = Piece::new(PieceKind::Pawn, opponent);
++        let destination = target.step(0, step).ok_or("Invalid en passant target")?;
++        let origin = target.step(0, -step).ok_or("Invalid en passant target")?;
++        if board.get(target).is_some()
++            || board.get(origin).is_some()
++            || board.get(destination) != Some(pawn)
++            || Board::new().get(origin) != Some(pawn)
++        {
++            return Err("Invalid en passant target");
++        }
++        board.en_passant = Some(target);
++    }
++    if movegen::is_in_check(&board, opponent) {
++        return Err("The side that just moved is in check");
++    }
++    board.zobrist_hash = board.compute_zobrist();
++    Ok(board)
++}
++
++pub fn write(board: &Board) -> String {
++    let mut placement = Vec::with_capacity(11);
++    for file in 0..FILES.len() {
++        let mut group = String::new();
++        let mut empty = 0;
++        for cell in file_cells(file) {
++            if let Some(piece) = board.get(cell) {
++                if empty > 0 {
++                    group.push_str(&empty.to_string());
++                    empty = 0;
++                }
++                let symbol = piece.kind.symbol();
++                group.push(if piece.color == Color::White {
++                    symbol
++                } else {
++                    symbol.to_ascii_lowercase()
++                });
++            } else {
++                empty += 1;
++            }
++        }
++        if empty > 0 {
++            group.push_str(&empty.to_string());
++        }
++        placement.push(group);
++    }
++    let side = if board.side_to_move == Color::White {
++        "w"
++    } else {
++        "b"
++    };
++    let ep = board
++        .en_passant
++        .and_then(|ep| ep.to_notation())
++        .unwrap_or_else(|| "-".into());
++    format!(
++        "{} {} {} {} {}",
++        placement.join("/"),
++        side,
++        ep,
++        board.halfmove_clock,
++        board.fullmove_number
++    )
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn start_matches_glinski_fen() {
++        let fen = "6/P5p/RP4pr/N1P3p1n/Q2P2p2q/BBB1P1p1bbb/K2P2p2k/N1P3p1n/RP4pr/P5p/6 w - 0 1";
++        let board = read(fen).unwrap();
++        assert_eq!(write(&Board::new()), fen);
++        assert_eq!(write(&board), fen);
++        assert_eq!(board.black_king.to_notation().as_deref(), Some("g10"));
++        assert_eq!(board.zobrist_hash, Board::new().zobrist_hash);
++    }
++
++    #[test]
++    fn loads_en_passant_and_counters() {
++        let fen = "6/7/8/9/10/5P5/K3p4k/9/8/7/6 w g6 0 21";
++        let board = read(fen).unwrap();
++        assert_eq!(write(&board), fen);
++        assert!(
++            movegen::generate_legal_moves(&board)
++                .iter()
++                .any(|mv| mv.is_en_passant)
++        );
++        assert!(read(&fen.replace("g6", "f7")).is_err());
++    }
++}
+diff --git a/engine/src/lib.rs b/engine/src/lib.rs
+index 88f991d..4f3af4a 100644
+--- a/engine/src/lib.rs
++++ b/engine/src/lib.rs
+@@ -1,6 +1,7 @@
+ pub mod board;
+ pub mod eval;
+ pub mod game;
++pub mod hex_fen;
+ pub mod inference;
+ pub mod mcts;
+ pub mod minimax;
+diff --git a/engine/src/mcts.rs b/engine/src/mcts.rs
+index 500e389..1698c29 100644
+--- a/engine/src/mcts.rs
++++ b/engine/src/mcts.rs
+@@ -541,7 +541,7 @@ impl TtKey {
+             zobrist: state.board.zobrist_hash,
+             side: state.board.side_to_move.index() as u8,
+             repetition: state.repetition_count(),
+-            halfmove_clock: u32::from(state.board.halfmove_clock),
++            halfmove_clock: state.board.halfmove_clock,
+         }
+     }
+ }

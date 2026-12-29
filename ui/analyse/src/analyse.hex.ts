@@ -12,10 +12,18 @@ import { licon } from 'lib/licon';
 import { hl, mountApp } from 'lib/view';
 import { json, jsonHeader, xhrHeader, url } from 'lib/xhr';
 
+import { HexZero } from './hexZero';
 import { SettingsCtrl } from './settingsCtrl';
 import { MoveTreeInteraction, renderMoveTree } from './treeView/treeView';
 import { renderReplayControls, type ReplayJump } from './view/controls';
-import { renderHexEngine, type HexEvaluation } from './view/hexEngine';
+import {
+  hexEngineIds,
+  renderHexEngine,
+  type HexEngineId,
+  type HexEngineSelection,
+  type HexEvaluation,
+  type LecotEvaluation,
+} from './view/hexEngine';
 import { renderAnalysisMoveList } from './view/moveList';
 
 interface AnalysisPosition {
@@ -38,7 +46,7 @@ interface AnalysisNode {
   children: AnalysisNode[];
   preferred?: AnalysisNode;
   data?: AnalysisPosition;
-  evaluation?: HexEvaluation;
+  evaluations?: Partial<Record<HexEngineId, HexEvaluation>>;
 }
 
 function lineTo(node: AnalysisNode): RecordedMove[] {
@@ -65,21 +73,30 @@ function loadPosition(node: AnalysisNode, fen?: string, move?: RecordedMove): Pr
   });
 }
 
-async function search(fen: string): Promise<HexEvaluation> {
+async function searchLecot(fen: string): Promise<LecotEvaluation> {
   const response = await fetch('/hex/analysis/engine', {
     method: 'POST',
     headers: analysisHeaders,
     body: JSON.stringify({ fen }),
   });
   if (!response.ok) throw new Error((await response.text()) || 'Engine unavailable.');
-  return response.json();
+  return { ...(await response.json()), engine: 'lecot' };
 }
 
 function setup(root: HTMLElement): void {
   const start: AnalysisNode = { id: '', path: '', ply: 0, children: [] };
   const mainline = [start];
   const baseFen = root.dataset.fen || undefined;
-  const engineAvailable = root.dataset.engine === 'true';
+  const available = { lecot: root.dataset.engine === 'true', zero: root.dataset.zero === 'true' };
+  const zero = new HexZero();
+  const preferredEngine = localStorage.getItem('hex-analysis.engine');
+  let engineSelection: HexEngineSelection =
+    preferredEngine === 'both' && available.lecot && available.zero
+      ? 'both'
+      : (preferredEngine === 'zero' && available.zero) || (!available.lecot && available.zero)
+        ? 'zero'
+        : 'lecot';
+  const selectedEngines = () => (engineSelection === 'both' ? hexEngineIds : [engineSelection]);
   const nodes = new Map([[start.path, start]]);
   const settings = new SettingsCtrl(() => redrawMoves());
   let nextId = 1;
@@ -100,8 +117,8 @@ function setup(root: HTMLElement): void {
   let orientation: Color = new URLSearchParams(location.search).get('color') === 'black' ? 'black' : 'white';
   let busy = false;
   let engineEnabled = false;
-  let running: AnalysisNode | undefined;
-  let engineError: { node: AnalysisNode; message: string } | undefined;
+  const running = new Map<HexEngineId, AnalysisNode>();
+  const engineErrors = new Map<HexEngineId, { node: AnalysisNode; message: string }>();
   let pendingPromotion: Move | undefined;
   const promotion = root.querySelector<HTMLElement>('#hex-analysis-promotion')!;
   const piece = root.querySelector<HTMLSelectElement>('#hex-analysis-piece')!;
@@ -201,58 +218,100 @@ function setup(root: HTMLElement): void {
   const redrawEngine = mountApp({
     el: root.querySelector('#hex-analysis-engine')!,
     makeCtrl: redraw => redraw,
-    view: () => {
-      const evaluation = engineEnabled ? current.evaluation : undefined;
-      const message = !engineAvailable
-        ? 'Engine unavailable'
-        : !engineEnabled
-          ? i18n.site.computerAnalysisDisabled
-          : current.data?.status !== 'playing'
-            ? i18n.site.gameOver
-            : evaluation
-              ? `${i18n.site.depthX(evaluation.depth)} • ${evaluation.nodes.toLocaleString()} nodes`
-              : engineError?.node === current
-                ? engineError.message
-                : 'Analyzing…';
-      return renderHexEngine({
-        available: engineAvailable,
+    view: () =>
+      renderHexEngine({
+        available,
+        selection: engineSelection,
         enabled: engineEnabled,
-        evaluation,
-        status: message,
+        rows: selectedEngines().map(engine => {
+          const evaluation = engineEnabled ? current.evaluations?.[engine] : undefined;
+          const error = engineErrors.get(engine);
+          const message = !available[engine]
+            ? 'Engine unavailable'
+            : !engineEnabled
+              ? i18n.site.computerAnalysisDisabled
+              : !current.data
+                ? 'Loading position…'
+                : current.data.status !== 'playing'
+                  ? i18n.site.gameOver
+                  : evaluation
+                    ? evaluation.engine === 'lecot'
+                      ? `${i18n.site.depthX(evaluation.depth)} • ${evaluation.nodes.toLocaleString()} nodes`
+                      : `Heuristic search • ${evaluation.nodes.toLocaleString()} visits`
+                    : error?.node === current
+                      ? error.message
+                      : 'Analyzing…';
+          return { engine, evaluation, status: message };
+        }),
+        select: selection => {
+          engineSelection = selection;
+          localStorage.setItem('hex-analysis.engine', selection);
+          engineErrors.clear();
+          redrawEngine();
+          updateEngines();
+        },
         toggle: () => {
           engineEnabled = !engineEnabled;
-          engineError = undefined;
+          engineErrors.clear();
           redrawEngine();
-          void updateEngine();
+          updateEngines();
         },
-        play: () => {
-          if (current.evaluation && engineEnabled) void play(current.evaluation.move);
+        play: engine => {
+          const evaluation = current.evaluations?.[engine];
+          if (evaluation && engineEnabled && selectedEngines().includes(engine)) void play(evaluation.move);
         },
-      });
-    },
+      }),
   });
 
-  async function updateEngine(): Promise<void> {
+  function updateEngines(): void {
+    if (engineEnabled) selectedEngines().forEach(engine => void updateEngine(engine));
+  }
+
+  async function updateEngine(engine: HexEngineId): Promise<void> {
     const node = current;
     const data = node.data;
     if (
-      !engineEnabled ||
-      running ||
-      node.evaluation ||
-      engineError?.node === node ||
+      !available[engine] ||
+      running.has(engine) ||
+      node.evaluations?.[engine] ||
+      engineErrors.get(engine)?.node === node ||
       data?.status !== 'playing'
     )
       return;
-    running = node;
+    running.set(engine, node);
     redrawEngine();
     try {
-      node.evaluation = await search(data.fen);
+      let evaluation: HexEvaluation;
+      if (engine === 'lecot') evaluation = await searchLecot(data.fen);
+      else {
+        const result = await zero.search({ rootFen: baseFen, fen: data.fen, line: lineTo(node) });
+        if ('error' in result) throw new Error(result.error);
+        const { move, value, nodes } = result;
+        if (
+          !data.destinations[move.from]?.includes(move.to) ||
+          needsPromotion(data.position, move) !== !!move.promotion
+        )
+          throw new Error('HexChess Zero did not return a legal suggestion for this position.');
+        const capture =
+          !!data.position.pieces[move.to] ||
+          (data.position.pieces[move.from]?.role === 'pawn' && data.position.enPassant?.to === move.to);
+        evaluation = {
+          engine: 'zero',
+          move: { ...move, role: data.position.pieces[move.from]?.role, capture },
+          value: data.position.turn === 'white' ? value : -value,
+          nodes,
+        };
+      }
+      (node.evaluations ??= {})[engine] = evaluation;
     } catch (error) {
-      engineError = { node, message: error instanceof Error ? error.message : 'Engine unavailable.' };
+      engineErrors.set(engine, {
+        node,
+        message: error instanceof Error ? error.message : 'Engine unavailable.',
+      });
     } finally {
-      running = undefined;
+      running.delete(engine);
       redrawEngine();
-      if (node !== current) void updateEngine();
+      if (node !== current) updateEngines();
     }
   }
 
@@ -276,7 +335,7 @@ function setup(root: HTMLElement): void {
     if (scroll) tree.requestAutoScroll('instant');
     redrawMoves();
     redrawEngine();
-    void updateEngine();
+    updateEngines();
   }
 
   function showError(message: string): void {

@@ -14,6 +14,7 @@ export interface RoundPosition {
   pieces: Record<CellKey, Piece>;
   turn: Color;
   lastMove?: Move;
+  enPassant?: { to: CellKey; pawn: CellKey };
 }
 
 export interface RecordedMove extends Move {

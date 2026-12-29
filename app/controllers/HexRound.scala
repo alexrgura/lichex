@@ -21,6 +21,10 @@ final class HexRound(env: Env) extends LilaController(env):
       .getOrElse("target/hex-engine/hex_chess_engine")).toPath
   )(using env.executor, env.system.scheduler)
 
+  private def zeroAvailable =
+    List("hexchess_wasm.js", "hexchess_wasm_bg.wasm").forall: file =>
+      env.getFile.exec(s"public/npm/hexchess-zero/$file").isFile
+
   private object Route:
     def unapply(request: RequestHeader): Some[(String, String)] = Some(request.method -> request.path)
 
@@ -67,12 +71,12 @@ final class HexRound(env: Env) extends LilaController(env):
       case None => fuccess(NotFound)
 
   private def freeAnalysis = Open:
-    Ok.page(views.hexRound.analysis(None, Nil, get("fen"), engine.available))
+    Ok.page(views.hexRound.analysis(None, Nil, get("fen"), engine.available, zeroAvailable))
 
   private def gameAnalysis(id: String) = Open:
     games.find(bid(id)).one[Bdoc].flatMap:
       case Some(doc) if doc.getAsOpt[Boolean]("joined").contains(true) =>
-        Ok.page(views.hexRound.analysis(Some(id), moveRecords(doc), None, engine.available))
+        Ok.page(views.hexRound.analysis(Some(id), moveRecords(doc), None, engine.available, zeroAvailable))
       case _ => fuccess(NotFound)
 
   private def analysePosition = OpenBodyOf(parse.json(256_000)):
