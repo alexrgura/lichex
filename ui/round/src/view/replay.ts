@@ -8,6 +8,7 @@ import {
   roundIndexTag as indexTag,
   roundMoveRows,
   roundOpeningMessage,
+  roundResult,
   roundMovesTag as movesTag,
   roundMoveTag as moveTag,
   roundReplayTag as rmovesTag,
@@ -67,19 +68,14 @@ export function renderResult(ctrl: RoundController): VNode | undefined {
         result = '½-½';
     }
   if (result || aborted(ctrl.data)) {
-    return hl('div.result-wrap', [
-      hl('p.result', result || ''),
-      hl(
-        'p.status',
-        {
-          hook: onInsert(() => {
-            if (ctrl.autoScroll) ctrl.autoScroll();
-            else setTimeout(() => ctrl.autoScroll(), 200);
-          }),
-        },
-        viewStatus(ctrl.data),
-      ),
-    ]);
+    return roundResult(
+      result || '',
+      viewStatus(ctrl.data),
+      onInsert(() => {
+        if (ctrl.autoScroll) ctrl.autoScroll();
+        else setTimeout(() => ctrl.autoScroll(), 200);
+      }),
+    );
   }
   return undefined;
 }

@@ -47,8 +47,8 @@ export interface StatusData {
   status: StatusName;
   abortedBy?: Color;
   ply: Ply;
-  fen: FEN;
-  variant: VariantKey;
+  fen?: FEN;
+  variant?: VariantKey;
   fiftyMoves?: boolean;
   threefold?: boolean;
   drawOffers?: number[];
@@ -90,10 +90,10 @@ export function statusOf(d: StatusData): string {
         ? i18n.site[`${opposite(d.winner)}LeftTheGame`] + winnerSuffix
         : `${i18n.site[`${plyColor(d.ply)}LeftTheGame`]} • ${i18n.site.draw}`;
     case 'draw': {
-      if (d.fiftyMoves || d.fen.split(' ')[4] === '100')
+      if (d.fiftyMoves || d.fen?.split(' ')[4] === '100')
         return `${i18n.site.fiftyMovesWithoutProgress} • ${i18n.site.draw}`;
       if (d.threefold) return `${i18n.site.threefoldRepetition} • ${i18n.site.draw}`;
-      if (insufficientMaterial(d.variant, d.fen))
+      if (d.variant && d.fen && insufficientMaterial(d.variant, d.fen))
         return `${i18n.site.insufficientMaterial} • ${i18n.site.draw}`;
       if (d.drawOffers?.some(turn => turn >= d.ply)) return i18n.site.drawByMutualAgreement;
       return i18n.site.draw;

@@ -43,12 +43,17 @@
   }
 
   @include mq-at-least-col2 {
+    #hex-status.hex-result-status {
+      display: none;
+    }
+
     .hex-move-row {
       display: contents;
     }
 
     .hex-mobile-replay,
-    .hex-mobile-flip {
+    .hex-mobile-flip,
+    .ricons.hex-mobile-actions {
       display: none;
     }
   }
@@ -56,6 +61,12 @@
   @include mq-is-col1 {
     .hex-mobile-flip {
       display: contents;
+    }
+
+    .follow-up .rematch-decline {
+      display: flex;
+      inset-inline-end: 8px;
+      z-index: 1;
     }
 
     .round__app {

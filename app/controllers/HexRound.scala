@@ -27,6 +27,7 @@ final class HexRound(env: Env) extends LilaController(env):
   private val joinPath = "/hex/games/([0-9a-f]{32})/join".r
   private val chatPath = "/hex/games/([0-9a-f]{32})/chat".r
   private val actionPath = "/hex/games/([0-9a-f]{32})/action".r
+  private val rematchPath = "/hex/games/([0-9a-f]{32})/rematch".r
   private val movePath = "/hex/games/([0-9a-f]{32})/move".r
 
   val router: Router = Router.from:
@@ -40,6 +41,7 @@ final class HexRound(env: Env) extends LilaController(env):
     case Route("POST", movePath(id)) => move(id)
     case Route("POST", chatPath(id)) => chat(id)
     case Route("POST", actionPath(id)) => gameAction(id)
+    case Route("POST", rematchPath(id)) => rematch(id)
 
   private def key() = UUID.randomUUID().toString.replace("-", "")
 
@@ -76,17 +78,8 @@ final class HexRound(env: Env) extends LilaController(env):
       val guest = Glinski.opposite(homeColor)
       val initial = math.round(minutes * 60_000)
       val base = if initial == 0 then increment * 1000L else initial
-      val doc = bdoc(
-        "_id" -> id,
-        "white" -> white,
-        "black" -> black,
-        "joined" -> false,
-        "guest" -> guest,
-        "revision" -> 0,
-        "position" -> Json.stringify(Json.toJson(Glinski.initial))
-      )
-      val clock = bdoc("clock" -> bdoc("initial" -> initial, "white" -> base, "black" -> base, "increment" -> (increment * 1000L)))
-      games.insert.one(if base == 0 then doc else doc ++ clock).map: _ =>
+      val clock = Option.when(base > 0)(Clock(initial, base, base, increment * 1000L, None))
+      games.insert.one(newGame(id, white, black, guest, joined = false, clock)).map: _ =>
         val (hostSeat, invite) = if homeColor == "white" then white -> black else black -> white
         noStore(Created(Json.obj(
           "id" -> id,
@@ -94,6 +87,18 @@ final class HexRound(env: Env) extends LilaController(env):
           "invite" -> invite,
           "white" -> Option.when(homeColor == "white")(hostSeat)
         )))
+
+  private def newGame(id: String, white: String, black: String, guest: String, joined: Boolean, clock: Option[Clock]) =
+    val doc = bdoc(
+      "_id" -> id,
+      "white" -> white,
+      "black" -> black,
+      "joined" -> joined,
+      "guest" -> guest,
+      "revision" -> 0,
+      "position" -> Json.stringify(Json.toJson(Glinski.initial))
+    )
+    clock.fold(doc)(c => doc ++ bdoc("clock" -> c.document))
 
   private def state(id: String) = Open:
     val token = req.headers.get("X-Hex-Seat")
@@ -243,6 +248,54 @@ final class HexRound(env: Env) extends LilaController(env):
                   bdoc("$set" -> (frozen ++ bdoc("revision" -> (revision + 1))))
                 ).map(outcome => if outcome.n == 1 then NoContent else Conflict("Position changed"))
 
+  private def rematch(id: String) = OpenBodyOf(parse.json(4096)):
+    val token = req.headers.get("X-Hex-Seat")
+    val json = summon[BodyContext[JsValue]].body.body
+    val accept = (json \ "accept").asOpt[Boolean]
+    val revision = (json \ "revision").asOpt[Int]
+    games.find(bid(id)).one[Bdoc].flatMap:
+      case None => fuccess(NotFound)
+      case Some(doc) =>
+        seat(doc, token) match
+          case None => fuccess(Forbidden)
+          case Some(_) if doc.getAsOpt[Bdoc]("rematch").isDefined => fuccess(NoContent)
+          case Some(color) =>
+            val clock = readClock(doc)
+            val status = result(doc, readPosition(doc), clock, nowMillis)
+            val offer = doc.getAsOpt[String]("rematchOffer")
+            if Set("waiting", "playing", "cancelled").contains(status) then
+              fuccess(Conflict("Game is not finished"))
+            else if accept.isEmpty || revision.isEmpty then fuccess(BadRequest("Invalid rematch action"))
+            else if revision != doc.getAsOpt[Int]("revision") then fuccess(Conflict("Rematch changed"))
+            else
+              val selector = bdoc("_id" -> id, "revision" -> revision.get)
+              val bumped = bdoc("revision" -> (revision.get + 1))
+              val clearOffer = bdoc("rematchOffer" -> true)
+              def update(fields: Bdoc) =
+                games.update.one(selector, fields)
+                  .map(outcome => if outcome.n == 1 then NoContent else Conflict("Rematch changed"))
+              if !accept.contains(true) then
+                if offer.isEmpty then fuccess(NoContent)
+                else update(bdoc("$set" -> bumped, "$unset" -> clearOffer))
+              else if offer.contains(color) then fuccess(NoContent)
+              else if offer.isEmpty then
+                update(bdoc("$set" -> (bumped ++ bdoc("rematchOffer" -> color))))
+              else
+                val nextId = key()
+                val white = key()
+                val black = key()
+                val nextClock = clock.map(_.reset)
+                val next = newGame(nextId, white, black, Glinski.opposite(guestColor(doc)), joined = true, nextClock)
+                val link = bdoc("id" -> nextId, "white" -> white, "black" -> black)
+                // Publish the rematch only after the new round exists. A competing request may win the revision.
+                games.insert.one(next).flatMap: _ =>
+                  games.update.one(
+                    selector,
+                    bdoc("$set" -> (bumped ++ bdoc("rematch" -> link)), "$unset" -> clearOffer)
+                  ).flatMap: outcome =>
+                    if outcome.n == 1 then fuccess(NoContent)
+                    else games.delete.one(bid(nextId)).inject(Conflict("Rematch changed"))
+
   private case class Clock(initial: Long, white: Long, black: Long, increment: Long, started: Option[Long]):
     def remaining(color: String, turn: String, now: Long): Long =
       val base = if color == "white" then white else black
@@ -256,6 +309,10 @@ final class HexRound(env: Env) extends LilaController(env):
       val frozen = freeze(turn, now)
       if turn == "white" then frozen.copy(white = frozen.white + increment, started = Some(now))
       else frozen.copy(black = frozen.black + increment, started = Some(now))
+
+    def reset =
+      val base = if initial == 0 then increment else initial
+      copy(white = base, black = base, started = None)
 
     def document =
       val base = bdoc("initial" -> initial, "white" -> white, "black" -> black, "increment" -> increment)
@@ -330,6 +387,12 @@ final class HexRound(env: Env) extends LilaController(env):
     val winner =
       if status == "checkmate" || status == "timeout" then Some(Glinski.opposite(position.turn))
       else doc.getAsOpt[String]("winner")
+    val rematch = for
+      ownColor <- color
+      link <- doc.getAsOpt[Bdoc]("rematch")
+      id <- link.getAsOpt[String]("id")
+      nextSeat <- link.getAsOpt[String](Glinski.opposite(ownColor))
+    yield Json.obj("id" -> id, "seat" -> nextSeat)
     val timing = clock.map { c =>
       val stoppedByMove = status == "checkmate" || status == "stalemate"
       val at = if stoppedByMove then c.started.getOrElse(now) else now
@@ -352,6 +415,8 @@ final class HexRound(env: Env) extends LilaController(env):
       "seat" -> color,
       "guest" -> guestColor(doc),
       "drawOffer" -> doc.getAsOpt[String]("drawOffer"),
+      "rematchOffer" -> color.flatMap(_ => doc.getAsOpt[String]("rematchOffer")),
+      "rematch" -> rematch,
       "clock" -> timing,
       "moves" -> moveRecords(doc),
       "chat" -> JsArray(if chatAllowed && color.isDefined then records("chat") else Nil),

@@ -3,11 +3,11 @@ import type { VNode, Hooks } from 'snabbdom';
 import { finished, aborted, replayable, rematchable, moretimeable, type PlayerUser } from 'lib/game';
 import type { ClockData } from 'lib/game/clock/clockCtrl';
 import { game as gameRoute } from 'lib/game/router';
+import { roundRematchButtons } from 'lib/game/view/roundRematch';
 import { confirmRoundAction, roundAction } from 'lib/game/view/roundAction';
 import { licon, type LiconValue } from 'lib/licon';
 import { pubsub } from 'lib/pubsub';
 import {
-  spinnerVdom as spinner,
   type LooseVNodes,
   type LooseVNode,
   hl,
@@ -66,48 +66,26 @@ function rematchButtons(ctrl: RoundController): LooseVNodes {
   const disabled = !me && !d.opponent.onGame && (!!d.clock || !d.player.user || !d.opponent.user);
   const them = !!d.opponent.offeringRematch && !disabled;
   if (!rematchable(d)) return [];
-  return [
-    them &&
-      hl(
-        'button.rematch-decline',
-        {
-          attrs: { 'data-icon': licon.X, title: i18n.site.decline },
-          hook: bind('click', () => ctrl.socket.send('rematch-no')),
-        },
-        ctrl.nvui ? i18n.site.decline : '',
-      ),
-    hl(
-      'button.fbt.rematch.white',
-      {
-        class: { me, glowing: them },
-        attrs: {
-          disabled,
-          title: them
-            ? i18n.site.yourOpponentWantsToPlayANewGameWithYou
-            : me
-              ? i18n.site.rematchOfferSent
-              : '',
-        },
-        hook: bind(
-          'click',
-          () => {
-            const d = ctrl.data;
-            if (d.game.rematch) location.href = gameRoute(d.game.rematch, d.opponent.color);
-            else if (d.player.offeringRematch) {
-              d.player.offeringRematch = false;
-              ctrl.socket.send('rematch-no');
-            } else if (d.opponent.onGame || !d.clock) {
-              d.player.offeringRematch = true;
-              if (d.opponent.onGame) ctrl.socket.send('rematch-yes');
-              else if (!disabled && !d.opponent.onGame) ctrl.challengeRematch();
-            }
-          },
-          ctrl.redraw,
-        ),
-      },
-      [me ? spinner() : hl('span', i18n.site.rematch)],
-    ),
-  ];
+  return roundRematchButtons({
+    me,
+    them,
+    disabled,
+    blind: !!ctrl.nvui,
+    decline: () => ctrl.socket.send('rematch-no'),
+    rematch: () => {
+      const d = ctrl.data;
+      if (d.game.rematch) location.href = gameRoute(d.game.rematch, d.opponent.color);
+      else if (d.player.offeringRematch) {
+        d.player.offeringRematch = false;
+        ctrl.socket.send('rematch-no');
+      } else if (d.opponent.onGame || !d.clock) {
+        d.player.offeringRematch = true;
+        if (d.opponent.onGame) ctrl.socket.send('rematch-yes');
+        else if (!disabled && !d.opponent.onGame) ctrl.challengeRematch();
+      }
+    },
+    redraw: ctrl.redraw,
+  });
 }
 
 export function standard(

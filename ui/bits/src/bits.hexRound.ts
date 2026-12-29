@@ -5,7 +5,10 @@ import { renderChat } from 'lib/chat/renderChat';
 import { ClockCtrl } from 'lib/game/clock/clockCtrl';
 import { renderClock } from 'lib/game/clock/clockView';
 import { confirmRoundAction, roundAction } from 'lib/game/view/roundAction';
-import { roundMoveRows, roundMovesTag, roundOpeningMessage, roundReplayTag } from 'lib/game/view/roundMoves';
+import { roundMoveRows, roundMovesTag, roundOpeningMessage, roundReplayTag, roundResult } from 'lib/game/view/roundMoves';
+import { roundRematchButtons } from 'lib/game/view/roundRematch';
+import { statusOf } from 'lib/game/view/status';
+import type { StatusName } from 'lib/game';
 import { licon } from 'lib/licon';
 import { ShowClockTenths } from 'lib/prefs';
 import { storage } from 'lib/storage';
@@ -47,10 +50,50 @@ interface GameState {
   winner: Color | null;
   abortedBy: Color | null;
   drawOffer: Color | null;
+  rematchOffer: Color | null;
+  rematch: { id: string; seat: string } | null;
   clock: ClockState | null;
   moves: RecordedMove[];
   chat: ChatLine[];
   destinations: Record<CellKey, CellKey[]>;
+}
+
+const endStatuses: Partial<Record<GameStatus, StatusName>> = {
+  checkmate: 'mate',
+  stalemate: 'stalemate',
+  timeout: 'outoftime',
+  resigned: 'resign',
+  draw: 'draw',
+  aborted: 'aborted',
+};
+
+function gameResult(state: GameState): { score: string; text: string } | undefined {
+  const status = endStatuses[state.status];
+  if (!status) return;
+  const ply = state.moves.length;
+  const text =
+    status === 'aborted' && !state.abortedBy
+      ? i18n.site.gameAborted
+      : statusOf({
+          status,
+          ply,
+          winner: state.winner ?? undefined,
+          abortedBy: state.abortedBy ?? undefined,
+          drawOffers: status === 'draw' ? [ply] : undefined,
+        });
+  const score =
+    status === 'aborted'
+      ? ''
+      : status === 'stalemate'
+        ? state.position.turn === 'white'
+          ? '¼-¾'
+          : '¾-¼'
+        : state.winner === 'white'
+          ? '1-0'
+          : state.winner === 'black'
+            ? '0-1'
+            : '½-½';
+  return { score, text };
 }
 
 const roleLetters: Record<Role, string> = {
@@ -248,14 +291,37 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
       const active = !!state?.seat && state.status === 'playing';
       const ownOffer = !!state?.drawOffer && state.drawOffer === state.seat;
       const drawLabel = ownOffer ? 'Draw offered' : state?.drawOffer ? 'Accept draw' : 'Offer draw';
+      const mobileFlip = hl('span.hex-mobile-flip', [
+        roundAction('flip', licon.Switch, i18n.site.flipBoard, () => true, flipBoard, site.blindMode),
+      ]);
+      if (state?.seat && endStatuses[state.status]) {
+        const me = state.rematchOffer === state.seat;
+        const them = !!state.rematchOffer && !me;
+        return hl('div', [
+          hl('div.ricons.hex-mobile-actions', [mobileFlip]),
+          hl(
+            'div.follow-up',
+            roundRematchButtons({
+              me,
+              them,
+              disabled: busy,
+              blind: !!site.blindMode,
+              decline: () => void askRematch(false),
+              rematch: () => {
+                if (!state?.seat) return;
+                if (state.rematch) openRematch(state.rematch);
+                else void askRematch(state.rematchOffer !== state.seat);
+              },
+            }),
+          ),
+        ]);
+      }
       const changeConfirmation = (action?: 'draw' | 'resign') => {
         confirming = action;
         redraw();
       };
       return hl('div.ricons', [
-        hl('span.hex-mobile-flip', [
-          roundAction('flip', licon.Switch, i18n.site.flipBoard, () => true, flipBoard, site.blindMode),
-        ]),
+        mobileFlip,
         active &&
           (confirming
             ? confirmRoundAction(
@@ -290,6 +356,7 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
     makeCtrl: redraw => redraw,
     view: () => {
       const moves = state?.moves ?? [];
+      const result = state && gameResult(state);
       const ply = replay?.ply ?? moves.length;
       const rows = moves.map((move, index) => ({
         ply: index + 1,
@@ -333,7 +400,7 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
               const index = Array.from(move.parentElement!.querySelectorAll('aux8')).indexOf(move);
               if (index >= 0) void goTo(index + 1);
             }),
-          }, roundMoveRows(rows, 1, ply, new Set())),
+          }, [...roundMoveRows(rows, 1, ply, new Set()), result && roundResult(result.score, result.text)]),
           hl('span.hex-mobile-replay', [next()]),
         ]),
       ]);
@@ -503,23 +570,17 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
       movesDisplay = moveText;
       redrawMoves();
       const list = document.querySelector(roundMovesTag);
-      if (list) list.scrollTop = list.scrollHeight;
+      if (list) {
+        list.scrollTop = list.scrollHeight;
+        if (endStatuses[next.status]) list.scrollLeft = list.scrollWidth;
+      }
     }
     updateChat(next);
   }
 
   function describe(next: GameState): string {
     const side = next.position.turn === 'white' ? 'White' : 'Black';
-    const opponent = next.position.turn === 'white' ? 'Black' : 'White';
-    const winner = next.winner === 'white' ? 'White' : 'Black';
     if (next.status === 'waiting') return `Waiting for ${next.guest === 'white' ? 'White' : 'Black'} to join.`;
-    if (next.status === 'checkmate') return `Checkmate. ${winner} wins.`;
-    if (next.status === 'stalemate') return `Stalemate. ${opponent} scores ¾, ${side} scores ¼.`;
-    if (next.status === 'timeout') return `Time out. ${winner} wins.`;
-    if (next.status === 'resigned') return `Resignation. ${winner} wins.`;
-    if (next.status === 'draw') return 'Draw agreed.';
-    if (next.status === 'aborted')
-      return next.abortedBy ? i18n.site[`${next.abortedBy}Aborted`] : i18n.site.gameAborted;
     const turn = next.seat === next.position.turn ? 'Your turn' : `${side} to move`;
     return next.check ? `${turn} · Check` : turn;
   }
@@ -530,9 +591,13 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
     try {
       const next = (await (await request(endpoint, 'GET', token)).json()) as GameState;
       if (state && next.revision < state.revision) return;
+      if (state && !state.rematch && next.rematch) openRematch(next.rematch);
       render(next);
-      status.textContent = describe(next);
+      const result = gameResult(next);
+      status.classList.toggle('hex-result-status', !!result);
+      status.textContent = result?.text ?? describe(next);
     } catch {
+      status.classList.remove('hex-result-status');
       status.textContent = 'Reconnecting to the game…';
     } finally {
       refreshing = false;
@@ -584,6 +649,28 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
       status.textContent = 'That action is no longer available.';
     } finally {
       busy = false;
+    }
+  }
+
+  function openRematch(rematch: NonNullable<GameState['rematch']>): void {
+    sessionStorage.setItem(hexSeatKey(rematch.id), rematch.seat);
+    location.assign(`/hex/game/${rematch.id}`);
+  }
+
+  async function askRematch(accept: boolean): Promise<void> {
+    if (!state?.seat || busy) return;
+    busy = true;
+    redrawActions();
+    try {
+      await request(`${endpoint}/rematch`, 'POST', token, { accept, revision: state.revision });
+      await refresh();
+    } catch {
+      await refresh();
+      status.classList.remove('hex-result-status');
+      status.textContent = 'Could not update the rematch offer.';
+    } finally {
+      busy = false;
+      redrawActions();
     }
   }
 

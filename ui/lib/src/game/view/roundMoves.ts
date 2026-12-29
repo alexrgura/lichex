@@ -1,4 +1,4 @@
-import { h, type VNode } from 'snabbdom';
+import { h, type Hooks, type VNode } from 'snabbdom';
 
 import { licon } from '@/licon';
 import { dataIcon, hl } from '@/view';
@@ -45,4 +45,8 @@ export function roundMoveRows(
     );
   }
   return rows;
+}
+
+export function roundResult(score: string, status: string, hook?: Hooks): VNode {
+  return hl('div.result-wrap', [hl('p.result', score), hl('p.status', { hook }, status)]);
 }
