@@ -26,6 +26,6 @@ object list:
               views.tournament.ui.scheduledTournamentNameShortHtml(w.tourName)
           )
     )
-    ui.page(online, leaderboards, nbAllTime, winners)
+    ui.page(online, leaderboards, nbAllTime, winners, env.hexGames.enabled)
 
   def bots(users: List[UserWithPerfs])(using Context) = ui.bots(users, _.bestAny3Perfs)

@@ -32,6 +32,7 @@ GET   /$lang<\w\w\w?>/tv               controllers.Tv.indexLang(lang: Language)
 GET   /tv/frame                        controllers.Tv.frameDefault
 GET   /tv/feed                         controllers.Tv.feedDefault
 GET   /tv/channels                     controllers.Main.movedPermanently(to = "/api/tv/channels")
+GET   /tv/glinski/current              controllers.Tv.glinskiCurrent
 GET   /tv/:chanKey                     controllers.Tv.onChannel(chanKey)
 GET   /tv/:chanKey/frame               controllers.Tv.frame(chanKey)
 GET   /tv/:chanKey/feed                controllers.Tv.feed(chanKey)

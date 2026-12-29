@@ -3413,6 +3413,8 @@ object I18nKey:
     val `racingKingsTitle`: I18nKey = "variant:racingKingsTitle"
     val `crazyhouse`: I18nKey = "variant:crazyhouse"
     val `crazyhouseTitle`: I18nKey = "variant:crazyhouseTitle"
+    val `glinski`: I18nKey = "variant:glinski"
+    val `glinskiTitle`: I18nKey = "variant:glinskiTitle"
     val `fromPosition`: I18nKey = "variant:fromPosition"
     val `fromPositionTitle`: I18nKey = "variant:fromPositionTitle"
 

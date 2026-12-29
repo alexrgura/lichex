@@ -212,6 +212,7 @@ final class HexRound(env: Env) extends LilaController(env):
       games.find(bdoc("ratingDue" -> bdoc("$lte" -> nowMillis)))
         .sort(bdoc("ratingDue" -> 1)).cursor[Bdoc]().list(40)
         .flatMap(_.foldLeft(fuccess(()))((done, doc) => done.flatMap(_ => settleRating(doc).void)))
+        .flatMap(_ => env.hexGames.publishRatings)
 
   private def settleRating(doc: Bdoc): Fu[Boolean] =
     if ratedPlayers(doc).isEmpty || doc.getAsOpt[Bdoc]("ratingResult").isDefined || playedPlies(doc) < 2 then
@@ -359,7 +360,11 @@ final class HexRound(env: Env) extends LilaController(env):
               else at + nextClock.remaining(next.turn, next.turn, at)
             }
           }
-          patch ++ bdoc("clock" -> nextClock.document, "ratingDue" -> deadline)
+          patch ++ bdoc(
+            "clock" -> nextClock.document,
+            "ratingDue" -> deadline,
+            "tvMovedAt" -> deadline.map(_ => now)
+          )
         }
         val recorded = Glinski.recordedMove(position, submitted)
         val history = Json.stringify(clock.fold(recorded) { c =>

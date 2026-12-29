@@ -40,7 +40,7 @@ final class Env(
 
   lazy val trophyApi = TrophyApi(db(CollName("trophy")), db(CollName("trophyKind")), cacheApi)
 
-  private lazy val rankingColl = yoloDb(CollName("ranking")).failingSilently()
+  private lazy val rankingColl = yoloDb(CollName("ranking"))
 
   lazy val rankingApi = wire[RankingApi]
 

@@ -30,6 +30,7 @@ object UserPerfsExt:
       PerfKey.horde -> p.horde,
       PerfKey.racingKings -> p.racingKings,
       PerfKey.crazyhouse -> p.crazyhouse,
+      PerfKey.glinski -> p.glinski,
       PerfKey.puzzle -> p.puzzle
     )
 
@@ -92,6 +93,7 @@ object UserPerfs:
     val p = lila.rating.Perf.default
     new UserPerfs(
       id,
+      p,
       p,
       p,
       p,
@@ -188,6 +190,7 @@ object UserPerfs:
         classical = perf("classical"),
         correspondence = perf("correspondence"),
         puzzle = perf("puzzle"),
+        glinski = perf("glinski"),
         storm = r.getD[PuzPerf]("storm", puzPerfDefault),
         racer = r.getD[PuzPerf]("racer", puzPerfDefault),
         streak = r.getD[PuzPerf]("streak", puzPerfDefault)
@@ -215,6 +218,7 @@ object UserPerfs:
         "classical" -> notNew(o.classical),
         "correspondence" -> notNew(o.correspondence),
         "puzzle" -> notNew(o.puzzle),
+        "glinski" -> notNew(o.glinski),
         "storm" -> o.storm.nonEmpty.option(o.storm),
         "racer" -> o.racer.nonEmpty.option(o.racer),
         "streak" -> o.streak.nonEmpty.option(o.streak)
@@ -233,10 +237,11 @@ object UserPerfs:
       antichess: List[LightPerf],
       atomic: List[LightPerf],
       horde: List[LightPerf],
-      racingKings: List[LightPerf]
+      racingKings: List[LightPerf],
+      glinski: List[LightPerf]
   )
 
-  val emptyLeaderboards = Leaderboards(Nil, Nil, Nil, Nil, Nil, Nil, Nil, Nil, Nil, Nil, Nil, Nil, Nil)
+  val emptyLeaderboards = Leaderboards(Nil, Nil, Nil, Nil, Nil, Nil, Nil, Nil, Nil, Nil, Nil, Nil, Nil, Nil)
 
   private[rating] val firstRow: List[PerfKey] =
     List(PerfKey.bullet, PerfKey.blitz, PerfKey.rapid, PerfKey.classical)
@@ -250,5 +255,6 @@ object UserPerfs:
     PerfKey.antichess,
     PerfKey.atomic,
     PerfKey.horde,
-    PerfKey.racingKings
+    PerfKey.racingKings,
+    PerfKey.glinski
   )

@@ -16,7 +16,8 @@ final class UserList(helpers: Helpers, bits: UserBits):
       online: List[UserWithPerfs],
       leaderboards: lila.rating.UserPerfs.Leaderboards,
       nbAllTime: List[LightCount],
-      tournamentWinners: Frag
+      tournamentWinners: Frag,
+      glinskiEnabled: Boolean
   )(using ctx: Context) =
     Page(trans.site.players.txt())
       .css("user.list")
@@ -61,7 +62,8 @@ final class UserList(helpers: Helpers, bits: UserBits):
                 userTopPerf(leaderboards.threeCheck, PerfKey.threeCheck),
                 userTopPerf(leaderboards.kingOfTheHill, PerfKey.kingOfTheHill),
                 userTopPerf(leaderboards.horde, PerfKey.horde),
-                userTopPerf(leaderboards.racingKings, PerfKey.racingKings)
+                userTopPerf(leaderboards.racingKings, PerfKey.racingKings),
+                glinskiEnabled.option(userTopPerf(leaderboards.glinski, PerfKey.glinski))
               )
             )
           )

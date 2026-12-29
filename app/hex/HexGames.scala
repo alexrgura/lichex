@@ -8,7 +8,7 @@ import chess.{ ByColor, Color, Outcome, Rated }
 import chess.rating.glicko.{ Game as RatedGame, Glicko as Rating }
 import play.api.libs.json.Json
 
-import lila.app.*
+import lila.app.{ *, given }
 import lila.core.perf.Perf
 import lila.db.dsl.{ *, given }
 import lila.lobby.{ GlinskiPlayer, GlinskiRatingUpdated }
@@ -16,7 +16,13 @@ import lila.rating.{ Glicko, Perf as PerfDefaults }
 import lila.rating.Perf.given
 import lila.rating.PerfExt.{ addOrReset, toGlickoPlayer }
 
-final class HexGames(val collection: Coll, enabled: Boolean)(using Executor) extends lila.lobby.GlinskiLobbyGame:
+final class HexGames(
+    val collection: Coll,
+    val enabled: Boolean,
+    users: lila.user.UserRepo,
+    perfsRepo: lila.user.UserPerfsRepo,
+    ranking: lila.user.RankingApi
+)(using Executor) extends lila.lobby.GlinskiLobbyGame:
   import HexGames.*
 
   private var settlements: Fu[Unit] = Future.successful(())
@@ -47,7 +53,10 @@ final class HexGames(val collection: Coll, enabled: Boolean)(using Executor) ext
   def perf(id: UserId): Fu[Perf] = if !enabled then Future.successful(PerfDefaults.default) else
     def last(color: String) =
       val field = s"ratingResult.$color"
-      collection.find(bdoc(s"ratedPlayers.$color" -> id, field -> bdoc("$exists" -> true)))
+      collection.find(
+        bdoc(s"ratedPlayers.$color" -> id, field -> bdoc("$exists" -> true)),
+        bdoc(field -> true).some
+      )
         .sort(bdoc(s"$field.nb" -> -1))
         .one[Bdoc]
         .map(_.flatMap(_.getAsOpt[Bdoc]("ratingResult")).flatMap(_.getAsOpt[Perf](color)))
@@ -59,8 +68,52 @@ final class HexGames(val collection: Coll, enabled: Boolean)(using Executor) ext
     playerPerfs(players).map: ratings =>
       bdoc(
         "ratedPlayers" -> bdoc("white" -> players.white, "black" -> players.black),
-        "ratingStart" -> bdoc("white" -> ratings.white, "black" -> ratings.black)
+        "ratingStart" -> bdoc("white" -> ratings.white, "black" -> ratings.black),
+        "tvRating" -> ((ratings.white.intRating.value + ratings.black.intRating.value) / 2)
       )
+
+  // Publish from the durable game ledger. Reading the latest perf also backfills old
+  // games without replacing a player's current profile or leaderboard rating with an older one.
+  def publishRatings: Fu[Unit] =
+    collection
+      .find(
+        bdoc("ratingResult.white" -> bdoc("$exists" -> true), "ratingPublished" -> bdoc("$ne" -> true)),
+        bdoc("ratedPlayers" -> true).some
+      )
+      .cursor[Bdoc]().list(40)
+      .flatMap(_.sequentially { doc =>
+        ratedPlayers(doc).so { players =>
+          players.toList.parallelVoid { id =>
+            users.byId(id).flatMap(_.so { user =>
+              perf(id).flatMap { value =>
+                perfsRepo.setPerf(id, PerfKey.glinski, value).flatMap { _ =>
+                  ranking.save(user, lila.rating.PerfType.Glinski, value)
+                }
+              }
+            })
+          }
+        }.flatMap { _ =>
+          collection.update.one(bid(doc.getAsOpt[String]("_id").get), set("ratingPublished" -> true)).void
+        }
+      }).void
+
+  def tvGame(current: Option[String]): Fu[Option[String]] =
+    val now = nowMillis
+    val active = bdoc(
+      "tvMovedAt" -> bdoc("$gte" -> (now - 120_000)),
+      "ratingDue" -> bdoc("$gt" -> now),
+      "ended" -> bdoc("$exists" -> false)
+    )
+    val idOnly = bdoc("_id" -> true).some
+    def select(filter: Bdoc, sort: Bdoc) =
+      collection.find(filter, idOnly).sort(sort).one[Bdoc].map(_.flatMap(_.getAsOpt[String]("_id")))
+    val keep = current.so(id => select(active ++ bid(id), bdoc()))
+    keep.orElse(select(active, bdoc("tvRating" -> -1, "tvMovedAt" -> -1))).orElse {
+      select(
+        bdoc("joined" -> true, "ratingResult.white" -> bdoc("$exists" -> true)),
+        bdoc("ratingResult.white.la" -> -1)
+      )
+    }
 
   private def playerPerfs(players: ByColor[UserId]): Fu[ByColor[Perf]] =
     perf(players.white).zip(perf(players.black)).map((white, black) => ByColor(white, black))

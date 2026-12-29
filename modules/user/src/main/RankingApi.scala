@@ -16,11 +16,11 @@ import lila.rating.GlickoExt.rankable
 import lila.rating.PerfType
 
 final class RankingApi(
-    c: lila.db.AsyncCollFailingSilently,
+    rankingColl: lila.db.AsyncColl,
     cacheApi: lila.memo.CacheApi,
     lightUser: lila.core.LightUser.Getter
 )(using Executor, Scheduler)
-    extends lila.core.user.RankingRepo(c):
+    extends lila.core.user.RankingRepo(rankingColl.failingSilently()):
 
   import RankingApi.*
   private given BSONDocumentHandler[Ranking] = Macros.handler[Ranking]
@@ -30,21 +30,32 @@ final class RankingApi(
       save(u.user, perfType, u.perfs(perfType))
 
   def save(user: User, perfType: PerfType, perf: Perf): Funit =
-    (user.rankable && perf.nb >= 2 && lila.rating.PerfType.isLeaderboardable(perfType)).so:
-      coll:
-        _.update
+    val expiresAt =
+      if perfType == PerfType.Glinski then perf.latest.map(_.plusDays(7))
+      else Some(nowInstant.plusDays(7))
+    expiresAt.filter(_.isAfter(nowInstant)).ifTrue(
+      user.rankable && perf.nb >= 2 && lila.rating.PerfType.isLeaderboardable(perfType)
+    ).so: expiry =>
+      def write(c: Coll) =
+        val stable =
+          if perfType == PerfType.Glinski then
+            perf.glicko.deviation <= lila.rating.Glicko.variantRankableDeviation
+          else perf.glicko.rankable(PerfType.variantOf(perfType))
+        c.update
           .one(
             bid(makeId(user.id, perfType)),
             bdoc(
               "perf" -> perfType.id,
               "rating" -> perf.intRating,
               "prog" -> perf.progress,
-              "stable" -> perf.glicko.rankable(lila.rating.PerfType.variantOf(perfType)),
-              "expiresAt" -> nowInstant.plusDays(7)
+              "stable" -> stable,
+              "expiresAt" -> expiry
             ),
             upsert = true
           )
           .void
+      if perfType == PerfType.Glinski then rankingColl(write)
+      else coll(write)
 
   def remove(userId: UserId): Funit =
     coll:
@@ -96,6 +107,7 @@ final class RankingApi(
       horde <- topPerf.fetchLightPerfs(PerfKey.horde, nb)
       racingKings <- topPerf.fetchLightPerfs(PerfKey.racingKings, nb)
       crazyhouse <- topPerf.fetchLightPerfs(PerfKey.crazyhouse, nb)
+      glinski <- topPerf.fetchLightPerfs(PerfKey.glinski, nb)
     yield lila.rating.UserPerfs.Leaderboards(
       ultraBullet = ultraBullet,
       bullet = bullet,
@@ -109,7 +121,8 @@ final class RankingApi(
       antichess = antichess,
       atomic = atomic,
       horde = horde,
-      racingKings = racingKings
+      racingKings = racingKings,
+      glinski = glinski
     )
 
   private[user] object weeklyStableRanking:

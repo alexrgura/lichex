@@ -4,7 +4,11 @@ import play.api.libs.json.*
 
 import lila.app.UiEnv.{ *, given }
 
-val ui = lila.tv.ui.TvUi(helpers)(views.game.ui, views.tournament.ui.tournamentLink(_))
+val ui = lila.tv.ui.TvUi(helpers)(
+  views.game.ui,
+  views.tournament.ui.tournamentLink(_),
+  () => env.hexGames.enabled
+)
 
 def index(
     channel: lila.tv.Tv.Channel,
@@ -18,6 +22,16 @@ def index(
   val page = views.round.ui.RoundPage(pov.game.variant, title)
   val roundApp = views.round.ui.roundAppPreload(pov)
   ui.index(channel, champions, pov, data, cross, history)(page)(roundApp)
+
+def empty(channel: lila.tv.Tv.Channel, champions: lila.tv.Tv.Champions)(using Context) =
+  Page(channel.name)
+    .css("bits.tv.games"):
+      main(cls := "page-menu tv-games")(
+        st.aside(cls := "page-menu__menu"):
+          ui.side.channels(channel, champions, _.tvCall)
+        ,
+        div(cls := "page-menu__content box box-pad")(h1(channel.name), p(trans.site.noGameFound()))
+      )
 
 def embed(pov: Pov, channelKey: Option[String])(using EmbedContext) =
   val dataStreamUrl = channelKey.fold("/tv/feed?bc=1")(key => s"/tv/${key}/feed?bc=1")

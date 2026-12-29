@@ -153,6 +153,15 @@ enum PerfType(
         descKey = I18nKey.variant.crazyhouseTitle
       )
 
+  case Glinski
+      extends PerfType(
+        PerfId(21),
+        key = PerfKey.glinski,
+        icon = Icon.Swords,
+        nameKey = I18nKey.variant.glinski,
+        descKey = I18nKey.variant.glinskiTitle
+      )
+
   case Puzzle
       extends PerfType(
         PerfId(20),
@@ -205,7 +214,8 @@ object PerfType:
     PerfKey.antichess,
     PerfKey.atomic,
     PerfKey.horde,
-    PerfKey.racingKings
+    PerfKey.racingKings,
+    PerfKey.glinski
   )
   val isLeaderboardable: Set[PerfKey] = leaderboardable.toSet
 
@@ -220,6 +230,8 @@ object PerfType:
       PerfKey.horde,
       PerfKey.racingKings
     )
+
+  val profileVariants: List[PerfKey] = variants :+ PerfKey.glinski
 
   val gameKeys: Set[PerfKey] = (standardWithUltra ::: variants).toSet
 

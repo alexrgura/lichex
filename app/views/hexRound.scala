@@ -6,22 +6,49 @@ import lila.app.UiEnv.{ *, given }
 
 object hexRound:
 
-  def page(gameId: Option[String])(using ctx: Context) =
-    Page("Gliński’s Hexagonal Chess")
+  private val channel = lila.tv.Tv.Channel.Glinski
+
+  def page(gameId: Option[String])(using Context) = roundPage(gameId, None, flip = false)
+
+  def tv(gameId: Option[String], champions: lila.tv.Tv.Champions, flip: Boolean)(using Context) =
+    roundPage(gameId, Some(champions), flip)
+
+  private def roundPage(
+      gameId: Option[String],
+      champions: Option[lila.tv.Tv.Champions],
+      flip: Boolean
+  )(using ctx: Context) =
+    val onTv = champions.isDefined
+    Page(if onTv then s"${channel.name} • Lichess TV" else channel.name)
       .css((if gameId.isDefined then List("round", "bits.hexRound") else List("bits.hexRound"))*)
       .js(Esm("bits.hexRound"))
+      .css(onTv.option(if gameId.isDefined then "bits.tv.single" else "bits.tv.games"))
       .flag(_.noRobots)
+      .flag(_.zen, onTv)
       .flag(_.zoom, gameId.isDefined):
         main(
-          cls := (if gameId.isDefined then "round hex-round" else "box box-pad hex-round-setup"),
+          cls := (if onTv && gameId.isEmpty then "page-menu tv-games"
+                  else if gameId.isDefined then s"round hex-round${if onTv then " tv-single" else ""}"
+                  else "box box-pad hex-round-setup"),
           id := "hex-round",
           attr("data-game") := gameId.getOrElse(""),
+          attr("data-tv") := onTv.option("true"),
+          attr("data-flip") := flip.option("true"),
           attr("data-clock-tenths") := ctx.pref.clockTenths,
           attr("data-clock-bar") := ctx.pref.clockBar.toString,
           attr("data-kid") := (!ctx.kid.no).toString
         )(
           gameId.fold[Frag](
-            frag(
+            if onTv then frag(
+              st.aside(cls := "page-menu__menu"):
+                champions.map(views.tv.ui.side.channels(channel, _, _.tvCall))
+              ,
+              div(cls := "page-menu__content box box-pad")(
+                h1(channel.name),
+                p(id := "hex-status", attr("role") := "status")("Waiting for a rated game.")
+              )
+            )
+            else frag(
               h1("Gliński’s Hexagonal Chess"),
               p("Start a private game and send the invite link to a friend."),
               div(cls := "hex-round__controls")(
@@ -38,7 +65,7 @@ object hexRound:
                 button(tpe := "button", cls := "button", id := "hex-create")("Create private game")
               )
             )
-          ) { _ =>
+          ) { roundId =>
             frag(
               st.aside(cls := "round__side")(
                 div(cls := "game__meta")(
@@ -61,7 +88,8 @@ object hexRound:
                   )
                 ),
                 div(id := "hex-chat", cls := "hex-round__slot", attr("hidden") := "")(div()),
-                p(id := "hex-chat-status", attr("role") := "status")
+                p(id := "hex-chat-status", attr("role") := "status"),
+                champions.map(views.tv.ui.side.channels(channel, _, _.tvCall))
               ),
               div(cls := "round__app")(
                 div(cls := "round__app__board main-board", id := "hex-board"),
@@ -88,10 +116,14 @@ object hexRound:
                   ),
                   p(id := "hex-status", cls := "status", attr("role") := "status")
                 )
-              )
+              ),
+              onTv.option:
+                div(cls := "round__underboard")(
+                  a(cls := "button button-metal", href := s"/hex/game/$roundId")("Open game")
+                )
             )
           },
-          gameId.isEmpty.option(p(id := "hex-status", attr("role") := "status"))
+          (gameId.isEmpty && !onTv).option(p(id := "hex-status", attr("role") := "status"))
         )
 
 

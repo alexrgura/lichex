@@ -73,7 +73,10 @@ final class Env(
   import pool.given
   val hexGames = lila.app.hex.HexGames(
     mongo.mainDb(CollName("local_hex_game")),
-    config.getOptional[Boolean]("hex.local.enabled").contains(true)
+    config.getOptional[Boolean]("hex.local.enabled").contains(true),
+    user.repo,
+    user.perfsRepo,
+    user.rankingApi
   )
   val lobby: lila.lobby.Env = wire[lila.lobby.Env]
   val setup: lila.setup.Env = wire[lila.setup.Env]

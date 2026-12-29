@@ -82,7 +82,10 @@ object Tv:
     def filter(c: Candidate): Boolean = filters.forall(_(c)) && isFresh(c.game)
     val key = lila.common.String.lcfirst(toString)
     def tvCall = if this == Best then routes.Tv.index else routes.Tv.onChannel(key)
-    def gamesCall = if this == Best then routes.Tv.games else routes.Tv.gamesChannel(key)
+    def gamesCall = this match
+      case Best => routes.Tv.games
+      case Glinski => tvCall
+      case _ => routes.Tv.gamesChannel(key)
     case Best
         extends Channel(
           name = "Top Rated",
@@ -194,6 +197,13 @@ object Tv:
           filters = Seq(speed(S.UltraBullet), rated(1600), standard, noBot),
           speed = Some(S.UltraBullet)
         )
+    case Glinski
+        extends Channel(
+          name = "Gliński’s Hexagonal Chess",
+          icon = P.Glinski.icon,
+          secondsSinceLastMove = freshBlitz,
+          filters = Seq(_ => false)
+        )
     case Bot
         extends Channel(
           name = "Bot",
@@ -211,7 +221,8 @@ object Tv:
 
   object Channel:
     val list = values.toList
-    val byKey = values.mapBy(_.key)
+    val native = list.filterNot(_ == Glinski)
+    val byKey = native.mapBy(_.key)
 
   private def rated(min: Int) = (c: Candidate) => c.game.rated.yes && hasMinRating(c.game, IntRating(min))
   private def speed(speed: chess.Speed) = (c: Candidate) => c.game.speed == speed

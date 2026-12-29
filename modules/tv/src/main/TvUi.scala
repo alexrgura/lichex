@@ -11,7 +11,8 @@ import lila.ui.ScalatagsTemplate.{ *, given }
 
 final class TvUi(helpers: lila.ui.Helpers)(
     gameUi: GameUi,
-    tournamentLink: TourId => (Translate, ClientName) ?=> Tag
+    tournamentLink: TourId => (Translate, ClientName) ?=> Tag,
+    glinskiEnabled: () => Boolean
 ):
   import helpers.{ *, given }
 
@@ -22,6 +23,7 @@ final class TvUi(helpers: lila.ui.Helpers)(
         .map(_.perfTrans)
         .getOrElse:
           channel match
+            case Tv.Channel.Glinski => PerfKey.glinski.perfTrans
             case Tv.Channel.Computer => trans.site.computer.txt()
             case _ => channel.name
 
@@ -109,7 +111,7 @@ final class TvUi(helpers: lila.ui.Helpers)(
         Context
     ): Frag =
       lila.ui.bits.subnav:
-        Tv.Channel.list.map: c =>
+        Tv.Channel.list.filter(c => c != Tv.Channel.Glinski || glinskiEnabled()).map: c =>
           a(
             href := call(c),
             cls := List("tv-channel" -> true, c.key -> true, "active" -> (c == channel))

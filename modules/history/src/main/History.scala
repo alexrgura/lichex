@@ -41,6 +41,7 @@ case class History(
       case PerfKey.crazyhouse => crazyhouse
       case PerfKey.puzzle => puzzle
       case PerfKey.ultraBullet => ultraBullet
+      case PerfKey.glinski => Nil
 
 object History:
 

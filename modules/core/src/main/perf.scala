@@ -13,7 +13,7 @@ object perf:
 
   opaque type PerfKey = "bullet" | "blitz" | "rapid" | "classical" | "correspondence" | "standard" |
     "ultraBullet" | "chess960" | "kingOfTheHill" | "threeCheck" | "antichess" | "atomic" | "horde" |
-    "racingKings" | "crazyhouse" | "puzzle"
+    "racingKings" | "crazyhouse" | "glinski" | "puzzle"
   object PerfKey:
     val bullet: PerfKey = "bullet"
     val blitz: PerfKey = "blitz"
@@ -30,6 +30,7 @@ object perf:
     val horde: PerfKey = "horde"
     val racingKings: PerfKey = "racingKings"
     val crazyhouse: PerfKey = "crazyhouse"
+    val glinski: PerfKey = "glinski"
     val puzzle: PerfKey = "puzzle"
 
     val list: List[PerfKey] = List(
@@ -48,6 +49,7 @@ object perf:
       horde,
       racingKings,
       crazyhouse,
+      glinski,
       puzzle
     )
     val all: Set[PerfKey] = list.toSet
@@ -67,7 +69,8 @@ object perf:
       horde -> 16,
       racingKings -> 17,
       crazyhouse -> 18,
-      puzzle -> 20
+      puzzle -> 20,
+      glinski -> 21
     )
 
     extension (key: PerfKey)
@@ -94,6 +97,7 @@ object perf:
       case "horde" => horde.some
       case "racingKings" => racingKings.some
       case "crazyhouse" => crazyhouse.some
+      case "glinski" => glinski.some
       case "puzzle" => puzzle.some
       case _ => none
 
@@ -161,6 +165,7 @@ object perf:
       crazyhouse: Perf,
       ultraBullet: Perf,
       puzzle: Perf,
+      glinski: Perf,
       storm: PuzPerf,
       racer: PuzPerf,
       streak: PuzPerf
@@ -182,6 +187,7 @@ object perf:
       case "racingKings" => racingKings
       case "crazyhouse" => crazyhouse
       case "puzzle" => puzzle
+      case "glinski" => glinski
 
     def keyed(key: PerfKey): KeyedPerf = KeyedPerf(key, apply(key))
 
@@ -202,6 +208,7 @@ object perf:
       case "racingKings" => this.focus(_.racingKings)
       case "crazyhouse" => this.focus(_.crazyhouse)
       case "puzzle" => this.focus(_.puzzle)
+      case "glinski" => this.focus(_.glinski)
 
   case class UserWithPerfs(user: lila.core.user.User, perfs: UserPerfs):
     export user.*

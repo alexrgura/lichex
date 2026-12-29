@@ -19,7 +19,7 @@ final private class TvSyncActor(
 
   Bus.subscribeActor[lila.core.game.StartGame](this)
 
-  private val channelActors: Map[Tv.Channel, ChannelSyncActor] = Tv.Channel.values.map { c =>
+  private val channelActors: Map[Tv.Channel, ChannelSyncActor] = Tv.Channel.native.map { c =>
     c -> ChannelSyncActor(
       c,
       onSelect = this.!,

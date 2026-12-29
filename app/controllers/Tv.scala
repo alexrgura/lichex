@@ -20,7 +20,18 @@ final class Tv(env: Env, apiC: => Api, gameC: => Game) extends LilaController(en
   def onChannel(chanKey: String) = Open(serveChannel(chanKey))
 
   private def serveChannel(chanKey: String)(using Context) =
-    Channel.byKey.get(chanKey).so(lichessTv)
+    if chanKey == Channel.Glinski.key && env.hexGames.enabled then
+      env.hexGames.tvGame(None).zip(env.tv.tv.getChampions).flatMap { (game, champs) =>
+        Ok.page(views.hexRound.tv(game, champs, getBool("flip"))).map(_.noCache)
+      }
+    else Channel.byKey.get(chanKey).so(lichessTv)
+
+  def glinskiCurrent = Open:
+    if !env.hexGames.enabled then fuccess(NotFound)
+    else
+      env.hexGames.tvGame(get("current").filter(_.matches("[0-9a-f]{32}"))).map { game =>
+        Ok(Json.obj("game" -> game)).noCache
+      }
 
   def sides(gameId: GameId, color: Color) = Open:
     Found(env.round.proxyRepo.pov(gameId, color)): pov =>
@@ -36,25 +47,34 @@ final class Tv(env: Env, apiC: => Api, gameC: => Game) extends LilaController(en
       .dmap(Api.ApiResult.Data.apply)
 
   private def lichessTv(channel: Channel)(using Context) =
-    Found(env.tv.tv.getGameAndHistory(channel)): (game, history) =>
-      val flip = getBool("flip")
-      val natural = Pov.naturalOrientation(game)
-      val pov = if flip then !natural else natural
-      val onTv = lila.round.OnTv.Lichess(channel.key, flip)
-      env.user.api
-        .gamePlayers(game.userIdPair, game.perfKey)
-        .flatMap: users =>
-          gameC.preloadUsers(users)
-          negotiateApi(
-            html = for
-              tour <- env.tournament.api.gameView.watcher(pov.game)
-              data <- env.api.roundApi.watcher(pov, users, tour, tv = onTv.some, details = true)
-              cross <- env.game.crosstableApi.withMatchup(game)
-              champs <- env.tv.tv.getChampions
-              page <- renderPage(views.tv.index(channel, champs, pov, data, cross, history))
-            yield Ok(page).noCache.withCanonical(channel.tvCall),
-            api = _ => env.api.roundApi.watcher(pov, users, none, tv = onTv.some, details = true).dmap(Ok(_))
-          )
+    env.tv.tv.getGameAndHistory(channel).flatMap:
+      case None if env.hexGames.enabled =>
+        negotiateApi(
+          html = env.tv.tv.getChampions.flatMap { champs =>
+            Ok.page(views.tv.empty(channel, champs)).map(_.noCache)
+          },
+          api = _ => notFound
+        )
+      case None => notFound
+      case Some((game, history)) =>
+        val flip = getBool("flip")
+        val natural = Pov.naturalOrientation(game)
+        val pov = if flip then !natural else natural
+        val onTv = lila.round.OnTv.Lichess(channel.key, flip)
+        env.user.api
+          .gamePlayers(game.userIdPair, game.perfKey)
+          .flatMap: users =>
+            gameC.preloadUsers(users)
+            negotiateApi(
+              html = for
+                tour <- env.tournament.api.gameView.watcher(pov.game)
+                data <- env.api.roundApi.watcher(pov, users, tour, tv = onTv.some, details = true)
+                cross <- env.game.crosstableApi.withMatchup(game)
+                champs <- env.tv.tv.getChampions
+                page <- renderPage(views.tv.index(channel, champs, pov, data, cross, history))
+              yield Ok(page).noCache.withCanonical(channel.tvCall),
+              api = _ => env.api.roundApi.watcher(pov, users, none, tv = onTv.some, details = true).dmap(Ok(_))
+            )
 
   def games = gamesChannel(Channel.Best.key)
 

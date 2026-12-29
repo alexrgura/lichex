@@ -117,7 +117,7 @@ final class UserGamesDownload(helpers: Helpers):
       th(cls := "top")(label(`for` := "dl-perfs")(trans.site.variants())),
       td(
         div(id := "dl-perfs", cls := "toggle-columns")(
-          lila.rating.PerfType.nonPuzzle.map(_.key).map(perfToggle)
+          lila.rating.PerfType.nonPuzzle.filterNot(_ == lila.rating.PerfType.Glinski).map(_.key).map(perfToggle)
         )
       )
     )

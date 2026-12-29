@@ -41,7 +41,8 @@ final class Cached(
   export topPerfFirstPage.get as firstPageOf
 
   def topPerfPager(perf: PerfKey, page: Int): Fu[Paginator[LightPerf]] =
-    if page == 1 then
+    if perf == PerfKey.glinski then rankingApi.topPerf.pager(perf, page)
+    else if page == 1 then
       for users <- firstPageOf(perf)
       yield Paginator.fromResults(
         users,

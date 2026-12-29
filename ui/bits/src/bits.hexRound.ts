@@ -212,9 +212,9 @@ const computerName = (level: number) => `HexChess Zero level ${level}`;
 
 function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
   const endpoint = `/hex/games/${id}`;
-  const token = readSeat(id);
+  const token = root.dataset.tv ? undefined : readSeat(id);
 
-  let orientation: Color = 'white';
+  let orientation: Color = root.dataset.flip ? 'black' : 'white';
   let state: GameState | undefined;
   let busy = false;
   let refreshing = false;
@@ -769,8 +769,23 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
 
 const root = document.querySelector<HTMLElement>('#hex-round');
 const status = document.querySelector<HTMLElement>('#hex-status');
+if (root?.dataset.tv) {
+  const current = root.dataset.game ?? '';
+  const checkChannel = async () => {
+    if (!document.hidden) {
+      try {
+        const response = await request(`/tv/glinski/current?current=${current}`, 'GET');
+        const { game } = (await response.json()) as { game: string | null };
+        if (game && game !== current) location.reload();
+      } catch {
+        // The next check reconnects after a temporary network failure.
+      }
+    }
+  };
+  window.setInterval(() => void checkChannel(), 4000);
+}
 if (root && status) {
   if (root.dataset.game && root.dataset.waiting) setupWaiting(root.dataset.game, status, root);
   else if (root.dataset.game) setupGame(root.dataset.game, status, root);
-  else setupCreate(document.querySelector<HTMLButtonElement>('#hex-create')!, status);
+  else if (!root.dataset.tv) setupCreate(document.querySelector<HTMLButtonElement>('#hex-create')!, status);
 }
