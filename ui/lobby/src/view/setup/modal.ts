@@ -68,14 +68,14 @@ const views = {
   friend: (ctrl: LobbyController): LooseVNodes => [
     variantPicker(ctrl.setupCtrl),
     fenInput(ctrl.setupCtrl),
-    timePickerAndSliders(ctrl.setupCtrl.friendClock(), 0),
+    timePickerAndSliders(ctrl.setupCtrl.setupClock(), 0),
     ctrl.setupCtrl.variant() !== 'glinski' && gameModeButtons(ctrl),
     colorButtons(ctrl.setupCtrl),
   ],
   ai: ({ setupCtrl }: LobbyController): LooseVNodes => [
     variantPicker(setupCtrl),
     fenInput(setupCtrl),
-    timePickerAndSliders(setupCtrl.timeControl, setupCtrl.minimumTimeIfReal()),
+    timePickerAndSliders(setupCtrl.setupClock(), setupCtrl.minimumTimeIfReal()),
     levelButtons(setupCtrl),
     colorButtons(setupCtrl),
   ],

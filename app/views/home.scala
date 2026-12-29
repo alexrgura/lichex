@@ -3,12 +3,15 @@ package views
 import play.api.libs.json.Json
 
 import lila.app.UiEnv.{ *, given }
+import lila.app.hex.ZeroEngine
 import lila.app.mashup.Preload.Homepage
 import lila.core.perf.UserWithPerfs
 import lila.web.ui.lobby
 
 def home(homepage: Homepage)(using ctx: Context) =
   import homepage.*
+  val hexEnabled = env.config.getOptional[Boolean]("hex.local.enabled").contains(true)
+  val zeroPlayable = hexEnabled && ZeroEngine.available(env.getFile.exec(ZeroEngine.path))
   lobby
     .page(siteName)
     .js(
@@ -18,7 +21,8 @@ def home(homepage: Homepage)(using ctx: Context) =
           .obj(
             "data" -> data,
             "showRatings" -> ctx.pref.showRatings,
-            "hexEnabled" -> env.config.getOptional[Boolean]("hex.local.enabled").contains(true)
+            "hexEnabled" -> hexEnabled,
+            "hexZeroLevels" -> (if zeroPlayable then ZeroEngine.levels else Vector.empty[Int])
           )
           .add("hasUnreadLichessMessage", hasUnreadLichessMessage)
           .add("playban", playban.map(lila.playban.TempBan.lobbyJson))

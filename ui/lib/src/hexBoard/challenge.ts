@@ -4,13 +4,18 @@ import { xhrHeader, json } from '@/xhr';
 export const hexSeatKey = (id: string): string => `hex-seat:${id}`;
 export const hexInviteKey = (id: string): string => `hex-invite:${id}`;
 
-export async function createHexChallenge(minutes: number, increment: number, color: ColorChoice): Promise<void> {
-  const { id, seat, invite } = await json<{ id: string; seat: string; invite: string }>('/hex/games', {
+export async function createHexChallenge(
+  minutes: number,
+  increment: number,
+  color: ColorChoice,
+  level?: number,
+): Promise<void> {
+  const { id, seat, invite } = await json<{ id: string; seat: string; invite: string | null }>('/hex/games', {
     method: 'POST',
     headers: { ...xhrHeader, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ minutes, increment, color }),
+    body: JSON.stringify({ minutes, increment, color, level }),
   });
   sessionStorage.setItem(hexSeatKey(id), seat);
-  sessionStorage.setItem(hexInviteKey(id), invite);
+  if (invite) sessionStorage.setItem(hexInviteKey(id), invite);
   location.assign(`/hex/game/${id}`);
 }

@@ -34,9 +34,14 @@ fi
     patch -p1 -f < "$patch_file"
   fi
   cargo test --locked -p hexchess-engine --lib
+  mkdir -p engine/examples
+  install -m 644 "$repo/bin/hex-zero/lichex-move.rs" engine/examples/lichex-move.rs
+  cargo build --locked --release -p hexchess-engine --example lichex-move
   cargo build --locked --release --target wasm32-unknown-unknown -p hexchess-wasm
 )
 wasm-bindgen --target web --out-dir "$output" "$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/hexchess_wasm.wasm"
 mkdir -p "$assets"
 install -m 644 "$output/hexchess_wasm.js" "$output/hexchess_wasm_bg.wasm" "$source_dir/LICENSE" "$assets"
-printf 'HexChess Zero installed at %s\n' "$assets"
+mkdir -p "$repo/target/hex-zero"
+install -m 755 "$CARGO_TARGET_DIR/release/examples/lichex-move" "$repo/target/hex-zero/lichex-move"
+printf 'HexChess Zero installed at %s and %s\n' "$assets" "$repo/target/hex-zero/lichex-move"

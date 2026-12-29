@@ -45,6 +45,7 @@ interface GameState {
   status: GameStatus;
   seat: Color | null;
   guest: Color;
+  computer: { color: Color; level: number; simulations: number } | null;
   winner: Color | null;
   abortedBy: Color | null;
   drawOffer: Color | null;
@@ -203,6 +204,8 @@ function setupWaiting(id: string, status: HTMLElement, root: HTMLElement): void 
   void refresh();
 }
 
+const computerName = (level: number) => `HexChess Zero level ${level}`;
+
 function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
   const endpoint = `/hex/games/${id}`;
   const token = readSeat(id);
@@ -211,6 +214,9 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
   let state: GameState | undefined;
   let busy = false;
   let refreshing = false;
+  let computerPending = false;
+  let computerRetryAt = 0;
+  let computerErrorRevision: number | undefined;
   let clock: ClockCtrl | undefined;
   let redrawClocks: Redraw[] = [];
   let roomChat: ChatCtrl | undefined;
@@ -249,12 +255,16 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
       view: () => {
         const color = position === 'bottom' ? orientation : orientation === 'white' ? 'black' : 'white';
         const joined = color !== state?.guest || state.status !== 'waiting';
-        const label = color === 'white' ? 'White' : 'Black';
-        return hl(
-          `div.ruser.ruser-${position}.user-link`,
-          { class: { online: joined, offline: !joined } },
-          [hl('icon.line'), hl('name', joined ? label : `Waiting for ${label}`)],
-        );
+        const label =
+          state?.computer?.color === color
+            ? computerName(state.computer.level)
+            : color === 'white'
+              ? 'White'
+              : 'Black';
+        return hl(`div.ruser.ruser-${position}.user-link`, { class: { online: joined, offline: !joined } }, [
+          hl('icon.line'),
+          hl('name', joined ? label : `Waiting for ${label}`),
+        ]);
       },
     }),
   );
@@ -342,8 +352,16 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
               )
             : [
                 canAbort()
-                  ? roundAction('abort', licon.X, i18n.site.abortGame, canAbort, () => void gameAction('abort'), site.blindMode)
-                  : roundAction(
+                  ? roundAction(
+                      'abort',
+                      licon.X,
+                      i18n.site.abortGame,
+                      canAbort,
+                      () => void gameAction('abort'),
+                      site.blindMode,
+                    )
+                  : !state?.computer &&
+                    roundAction(
                       'takeback-yes',
                       licon.Back,
                       i18n.site.proposeATakeback,
@@ -351,15 +369,23 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
                       () => void gameAction('takeback-yes'),
                       site.blindMode,
                     ),
+                !state?.computer &&
+                  roundAction(
+                    'draw-yes',
+                    licon.OneHalf,
+                    drawLabel,
+                    () => !!started() && !ownOffer,
+                    () => changeConfirmation('draw'),
+                    site.blindMode,
+                  ),
                 roundAction(
-                  'draw-yes',
-                  licon.OneHalf,
-                  drawLabel,
-                  () => !!started() && !ownOffer,
-                  () => changeConfirmation('draw'),
+                  'resign',
+                  licon.FlagOutline,
+                  i18n.site.resign,
+                  started,
+                  () => changeConfirmation('resign'),
                   site.blindMode,
                 ),
-                roundAction('resign', licon.FlagOutline, i18n.site.resign, started, () => changeConfirmation('resign'), site.blindMode),
               ]),
       ]);
     },
@@ -511,7 +537,7 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
   }
 
   function updateChat(next: GameState): void {
-    if (!next.seat || root.dataset.kid === 'true') return;
+    if (next.computer || !next.seat || root.dataset.kid === 'true') return;
     const writeable = next.status !== 'waiting';
     const snapshot = JSON.stringify([writeable, next.chat]);
     if (snapshot === chatDisplay) return;
@@ -576,6 +602,15 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
       promotionPanel.hidden = true;
       displayPosition();
       redrawPlayers.forEach(redraw => redraw());
+      if (next.computer) {
+        const player = document.querySelector<HTMLElement>(
+          `.game__meta__players .player.${next.computer.color}`,
+        );
+        if (player) {
+          player.textContent = computerName(next.computer.level);
+          player.title = `${next.computer.simulations.toLocaleString()} simulations per move`;
+        }
+      }
       if (next.status !== 'playing' || next.takebackOffer) confirming = undefined;
     }
     if (boardChanged || takebackChanged) redrawActions();
@@ -594,8 +629,16 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
 
   function describe(next: GameState): string {
     const side = next.position.turn === 'white' ? 'White' : 'Black';
-    if (next.status === 'waiting') return `Waiting for ${next.guest === 'white' ? 'White' : 'Black'} to join.`;
-    const turn = next.seat === next.position.turn ? 'Your turn' : `${side} to move`;
+    if (next.status === 'waiting')
+      return `Waiting for ${next.guest === 'white' ? 'White' : 'Black'} to join.`;
+    const turn =
+      next.computer?.color === next.position.turn
+        ? computerErrorRevision === next.revision
+          ? 'HexChess Zero could not move. Retrying…'
+          : 'HexChess Zero is thinking…'
+        : next.seat === next.position.turn
+          ? 'Your turn'
+          : `${side} to move`;
     return next.check ? `${turn} · Check` : turn;
   }
 
@@ -610,12 +653,29 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
       const result = gameResult(next);
       status.classList.toggle('hex-result-status', !!result);
       status.textContent = result?.text ?? describe(next);
+      if (next.seat && next.status === 'playing' && next.computer?.color === next.position.turn)
+        void playComputer(next.revision);
     } catch {
       status.classList.remove('hex-result-status');
       status.textContent = 'Reconnecting to the game…';
     } finally {
       refreshing = false;
     }
+  }
+
+  async function playComputer(revision: number): Promise<void> {
+    if (computerPending || Date.now() < computerRetryAt) return;
+    computerPending = true;
+    try {
+      await request(`${endpoint}/computer`, 'POST', token, { revision });
+      computerErrorRevision = undefined;
+    } catch {
+      computerErrorRevision = revision;
+      computerRetryAt = Date.now() + 3000;
+    } finally {
+      computerPending = false;
+    }
+    await refresh();
   }
 
   document.querySelector('#hex-promote')!.addEventListener('click', () => {

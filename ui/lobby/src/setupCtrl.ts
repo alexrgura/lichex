@@ -217,8 +217,13 @@ export default class SetupController {
       );
   }, 300);
 
+  hexZeroLevels = (): number[] => this.root.opts.hexZeroLevels ?? [];
+
   hexAllowed = (): boolean =>
-    !!this.root.opts.hexEnabled && this.gameType === 'friend' && !this.friendUser && !this.forced?.variant;
+    !!this.root.opts.hexEnabled &&
+    !this.forced?.variant &&
+    ((this.gameType === 'friend' && !this.friendUser) ||
+      (this.gameType === 'ai' && this.hexZeroLevels().length > 0));
 
   selectVariant = (variant: SetupVariant): void => {
     if (variant === 'glinski') {
@@ -228,7 +233,7 @@ export default class SetupController {
     this.variant(variant);
   };
 
-  friendClock = (): TimeControl => {
+  setupClock = (): TimeControl => {
     const tc = this.timeControl;
     return this.variant() === 'glinski'
       ? new TimeControl(tc.mode, ['unlimited', 'realTime'], tc.timeV, tc.incrementV, tc.daysV, tc.presets)
@@ -319,7 +324,12 @@ export default class SetupController {
       this.dialog?.redraw();
       try {
         const timed = this.timeControl.isRealTime();
-        await createHexChallenge(timed ? this.timeControl.time() : 0, timed ? this.timeControl.increment() : 0, color);
+        await createHexChallenge(
+          timed ? this.timeControl.time() : 0,
+          timed ? this.timeControl.increment() : 0,
+          color,
+          this.gameType === 'ai' ? this.aiLevel() : undefined,
+        );
       } catch (_) {
         this.loading = false;
         this.dialog?.redraw();

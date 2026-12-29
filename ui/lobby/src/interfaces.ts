@@ -52,6 +52,7 @@ export interface LobbyOpts {
   data: LobbyData;
   bots?: boolean;
   hexEnabled?: boolean;
+  hexZeroLevels?: number[];
 }
 
 export interface LobbyMe {

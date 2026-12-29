@@ -1,13 +1,14 @@
 package controllers
 
 import java.util.UUID
+import java.util.concurrent.{ ConcurrentHashMap, Semaphore }
 
 import play.api.libs.json.*
 import play.api.mvc.{ AnyContent, RequestHeader, Result }
 import play.api.routing.Router
 
 import lila.app.*
-import lila.app.hex.{ Glinski, HexFen, LecotEngine }
+import lila.app.hex.{ Glinski, HexFen, LecotEngine, ZeroEngine }
 import lila.core.config.CollName
 import lila.db.dsl.*
 
@@ -20,6 +21,14 @@ final class HexRound(env: Env) extends LilaController(env):
     env.getFile.exec(env.config.getOptional[String]("hex.local.engine.path")
       .getOrElse("target/hex-engine/hex_chess_engine")).toPath
   )(using env.executor, env.system.scheduler)
+
+  private lazy val zeroExecutable = env.getFile.exec(ZeroEngine.path)
+  private lazy val zero = ZeroEngine(zeroExecutable)(using env.executor)
+  private val zeroSlots = new Semaphore(2)
+  private val zeroGames = ConcurrentHashMap.newKeySet[String]()
+
+  private def zeroPlayable =
+    env.config.getOptional[Boolean]("hex.local.enabled").contains(true) && ZeroEngine.available(zeroExecutable)
 
   private def zeroAvailable =
     List("hexchess_wasm.js", "hexchess_wasm_bg.wasm").forall: file =>
@@ -37,6 +46,7 @@ final class HexRound(env: Env) extends LilaController(env):
   private val chatPath = "/hex/games/([0-9a-f]{32})/chat".r
   private val actionPath = "/hex/games/([0-9a-f]{32})/action".r
   private val rematchPath = "/hex/games/([0-9a-f]{32})/rematch".r
+  private val computerPath = "/hex/games/([0-9a-f]{32})/computer".r
   private val movePath = "/hex/games/([0-9a-f]{32})/move".r
 
   val router: Router = Router.from:
@@ -52,6 +62,7 @@ final class HexRound(env: Env) extends LilaController(env):
     case Route("POST", joinPath(id)) => join(id)
     case Route("POST", cancelPath(id)) => cancel(id)
     case Route("POST", movePath(id)) => move(id)
+    case Route("POST", computerPath(id)) => computerMove(id)
     case Route("POST", chatPath(id)) => chat(id)
     case Route("POST", actionPath(id)) => gameAction(id)
     case Route("POST", rematchPath(id)) => rematch(id)
@@ -148,10 +159,16 @@ final class HexRound(env: Env) extends LilaController(env):
     val minutes = (json \ "minutes").asOpt[Double].getOrElse(5d)
     val increment = (json \ "increment").asOpt[Int].getOrElse(3)
     val color = (json \ "color").asOpt[String].getOrElse("white")
+    val level = (json \ "level").validateOpt[Int].asOpt
     if !minutes.isFinite || minutes < 0 || minutes > 180 || increment < 0 || increment > 180
     then fuccess(BadRequest("Invalid time control"))
     else if !Set("white", "black", "random").contains(color) then fuccess(BadRequest("Invalid color"))
+    else if level.isEmpty || level.flatten.exists(ZeroEngine.simulations(_).isEmpty) then
+      fuccess(BadRequest("Invalid HexChess Zero strength"))
+    else if level.flatten.isDefined && !zeroPlayable then
+      fuccess(ServiceUnavailable("HexChess Zero is unavailable."))
     else
+      val ai = level.flatten
       val id = key()
       val white = key()
       val black = key()
@@ -163,16 +180,24 @@ final class HexRound(env: Env) extends LilaController(env):
       val initial = math.round(minutes * 60_000)
       val base = if initial == 0 then increment * 1000L else initial
       val clock = Option.when(base > 0)(Clock(initial, base, base, increment * 1000L, None))
-      games.insert.one(newGame(id, white, black, guest, joined = false, clock)).map: _ =>
+      games.insert.one(newGame(id, white, black, guest, joined = ai.isDefined, clock, ai)).map: _ =>
         val (hostSeat, invite) = if homeColor == "white" then white -> black else black -> white
         noStore(Created(Json.obj(
           "id" -> id,
           "seat" -> hostSeat,
-          "invite" -> invite,
+          "invite" -> Option.when(ai.isEmpty)(invite),
           "white" -> Option.when(homeColor == "white")(hostSeat)
         )))
 
-  private def newGame(id: String, white: String, black: String, guest: String, joined: Boolean, clock: Option[Clock]) =
+  private def newGame(
+      id: String,
+      white: String,
+      black: String,
+      guest: String,
+      joined: Boolean,
+      clock: Option[Clock],
+      ai: Option[Int]
+  ) =
     val doc = bdoc(
       "_id" -> id,
       "white" -> white,
@@ -182,7 +207,8 @@ final class HexRound(env: Env) extends LilaController(env):
       "revision" -> 0,
       "position" -> Json.stringify(Json.toJson(Glinski.initial))
     )
-    clock.fold(doc)(c => doc ++ bdoc("clock" -> c.document))
+    val timed = clock.fold(doc)(c => doc ++ bdoc("clock" -> c.document))
+    ai.fold(timed)(level => timed ++ bdoc("zeroLevel" -> level))
 
   private def state(id: String) = Open:
     val token = req.headers.get("X-Hex-Seat")
@@ -247,31 +273,75 @@ final class HexRound(env: Env) extends LilaController(env):
             if doc.getAsOpt[Int]("revision") != Some(revision) then fuccess(Conflict("Position changed"))
             else if !color.contains(position.turn) then fuccess(Forbidden("It is not your turn"))
             else if result(doc, position, clock, now) != "playing" then fuccess(Conflict("Game is not active"))
-            else Glinski.play(position, submitted) match
-              case None => fuccess(BadRequest("Illegal move"))
-              case Some(next) =>
-                val patch = bdoc(
-                  "position" -> Json.stringify(Json.toJson(next)),
-                  "revision" -> (revision + 1)
-                )
-                val update = clock.fold(patch) { current =>
-                  val nextClock = playedPlies(doc) match
-                    case 0 => current
-                    case 1 => current.copy(started = Some(now))
-                    case _ => current.afterMove(position.turn, now)
-                  patch ++ bdoc("clock" -> nextClock.document)
-                }
-                val recorded = Glinski.recordedMove(position, submitted)
-                val history = Json.stringify(clock.fold(recorded) { c =>
-                  recorded + ("clockBefore" -> Json.obj("white" -> c.white, "black" -> c.black))
-                })
-                val declined = readTakebackOffer(doc).filter(_.color != position.turn)
-                val set = declined.fold(update)(offer => update ++ takebackDecline(doc, offer.color, now))
-                val unset = bdoc("drawOffer" -> true) ++ declined.fold(bdoc())(_ => bdoc("takebackOffer" -> true))
-                games.update.one(
-                  bdoc("_id" -> id, "revision" -> revision),
-                  bdoc("$set" -> set, "$unset" -> unset, "$push" -> bdoc("moves" -> history))
-                ).map(outcome => if outcome.n == 1 then NoContent else Conflict("Position changed"))
+            else saveMove(doc, id, revision, position, clock, now, submitted)
+
+  private def computerMove(id: String) = OpenBodyOf(parse.json(4096)):
+    val token = req.headers.get("X-Hex-Seat")
+    val revision = (summon[BodyContext[JsValue]].body.body \ "revision").asOpt[Int]
+    games.find(bid(id)).one[Bdoc].flatMap:
+      case None => fuccess(NotFound)
+      case Some(doc) =>
+        val position = readPosition(doc)
+        val clock = readClock(doc)
+        val now = nowMillis
+        val simulations = zeroLevel(doc).flatMap(ZeroEngine.simulations)
+        if simulations.isEmpty || !seat(doc, token).contains(Glinski.opposite(guestColor(doc))) then
+          fuccess(Forbidden)
+        else if !zeroPlayable then fuccess(ServiceUnavailable("HexChess Zero is unavailable."))
+        else if revision.isEmpty || revision != doc.getAsOpt[Int]("revision") ||
+            position.turn != guestColor(doc) || result(doc, position, clock, now) != "playing"
+        then fuccess(Conflict("Position changed"))
+        else if !zeroGames.add(id) then fuccess(Conflict("Search already running"))
+        else if !zeroSlots.tryAcquire() then
+          zeroGames.remove(id)
+          fuccess(TooManyRequests("HexChess Zero is busy."))
+        else
+          zero.choose(position, simulations.get).flatMap:
+            case None => fuccess(ServiceUnavailable("HexChess Zero did not return a move."))
+            case Some(played) =>
+              val completed = nowMillis
+              if result(doc, position, clock, completed) != "playing" then
+                fuccess(Conflict("Game is not active"))
+              else saveMove(doc, id, revision.get, position, clock, completed, played)
+          .andThen { case _ =>
+            zeroGames.remove(id)
+            zeroSlots.release()
+          }
+
+  private def saveMove(
+      doc: Bdoc,
+      id: String,
+      revision: Int,
+      position: Glinski.Position,
+      clock: Option[Clock],
+      now: Long,
+      submitted: Glinski.Move
+  ): Fu[Result] =
+    Glinski.play(position, submitted) match
+      case None => fuccess(BadRequest("Illegal move"))
+      case Some(next) =>
+        val patch = bdoc(
+          "position" -> Json.stringify(Json.toJson(next)),
+          "revision" -> (revision + 1)
+        )
+        val update = clock.fold(patch) { current =>
+          val nextClock = playedPlies(doc) match
+            case 0 => current
+            case 1 => current.copy(started = Some(now))
+            case _ => current.afterMove(position.turn, now)
+          patch ++ bdoc("clock" -> nextClock.document)
+        }
+        val recorded = Glinski.recordedMove(position, submitted)
+        val history = Json.stringify(clock.fold(recorded) { c =>
+          recorded + ("clockBefore" -> Json.obj("white" -> c.white, "black" -> c.black))
+        })
+        val declined = readTakebackOffer(doc).filter(_.color != position.turn)
+        val set = declined.fold(update)(offer => update ++ takebackDecline(doc, offer.color, now))
+        val unset = bdoc("drawOffer" -> true) ++ declined.fold(bdoc())(_ => bdoc("takebackOffer" -> true))
+        games.update.one(
+          bdoc("_id" -> id, "revision" -> revision),
+          bdoc("$set" -> set, "$unset" -> unset, "$push" -> bdoc("moves" -> history))
+        ).map(outcome => if outcome.n == 1 then NoContent else Conflict("Position changed"))
 
   private def chat(id: String) = OpenBodyOf(parse.json(4096)):
     val token = req.headers.get("X-Hex-Seat")
@@ -284,6 +354,7 @@ final class HexRound(env: Env) extends LilaController(env):
         case Some(doc) =>
           seat(doc, token) match
             case None => fuccess(Forbidden)
+            case Some(_) if zeroLevel(doc).isDefined => fuccess(Forbidden)
             case Some(_) if !doc.getAsOpt[Boolean]("joined").contains(true) => fuccess(Conflict("Waiting for Black"))
             case Some(color) =>
               val now = nowMillis
@@ -318,6 +389,9 @@ final class HexRound(env: Env) extends LilaController(env):
           case None => fuccess(Forbidden)
           case Some(_) if !(json \ "revision").asOpt[Int].contains(revision) => fuccess(Conflict("Position changed"))
           case Some(_) if result(doc, position, clock, now) != "playing" => fuccess(Conflict("Game is not active"))
+          case Some(_) if zeroLevel(doc).isDefined &&
+              action.exists(a => a == "draw" || a == "takeback-yes" || a == "takeback-no") =>
+            fuccess(BadRequest("Action is unavailable"))
           case Some(color) if action.exists(a => a == "takeback-yes" || a == "takeback-no") =>
             takeback(doc, id, color, action.contains("takeback-yes"), revision, position, clock, now)
           case Some(color) =>
@@ -445,14 +519,14 @@ final class HexRound(env: Env) extends LilaController(env):
                 if offer.isEmpty then fuccess(NoContent)
                 else update(bdoc("$set" -> bumped, "$unset" -> clearOffer))
               else if offer.contains(color) then fuccess(NoContent)
-              else if offer.isEmpty then
+              else if offer.isEmpty && zeroLevel(doc).isEmpty then
                 update(bdoc("$set" -> (bumped ++ bdoc("rematchOffer" -> color))))
               else
                 val nextId = key()
                 val white = key()
                 val black = key()
                 val nextClock = clock.map(_.reset)
-                val next = newGame(nextId, white, black, Glinski.opposite(guestColor(doc)), joined = true, nextClock)
+                val next = newGame(nextId, white, black, Glinski.opposite(guestColor(doc)), joined = true, nextClock, zeroLevel(doc))
                 val link = bdoc("id" -> nextId, "white" -> white, "black" -> black)
                 // Publish the rematch only after the new round exists. A competing request may win the revision.
                 games.insert.one(next).flatMap: _ =>
@@ -529,8 +603,13 @@ final class HexRound(env: Env) extends LilaController(env):
 
   private def guestColor(doc: Bdoc) = doc.getAsOpt[String]("guest").getOrElse("black")
 
+  private def zeroLevel(doc: Bdoc) = doc.getAsOpt[Int]("zeroLevel")
+
   private def seat(doc: Bdoc, token: Option[String]) =
-    List("white", "black").find(color => token.exists(t => doc.getAsOpt[String](color).contains(t)))
+    List("white", "black").find { color =>
+      (zeroLevel(doc).isEmpty || color != guestColor(doc)) &&
+        token.exists(t => doc.getAsOpt[String](color).contains(t))
+    }
 
   private def readPosition(doc: Bdoc) =
     Json.parse(doc.getAsOpt[String]("position").get).as[Glinski.Position]
@@ -588,9 +667,14 @@ final class HexRound(env: Env) extends LilaController(env):
       "abortedBy" -> doc.getAsOpt[String]("abortedBy"),
       "seat" -> color,
       "guest" -> guestColor(doc),
+      "computer" -> zeroLevel(doc).flatMap(level =>
+        ZeroEngine.simulations(level).map(simulations =>
+          Json.obj("color" -> guestColor(doc), "level" -> level, "simulations" -> simulations)
+        )
+      ),
       "drawOffer" -> doc.getAsOpt[String]("drawOffer"),
       "takebackOffer" -> color.filter(_ => active).flatMap(_ => readTakebackOffer(doc).map(_.color)),
-      "takebackable" -> (active && color.exists(takebackOfferable(doc, _, now))),
+      "takebackable" -> (active && zeroLevel(doc).isEmpty && color.exists(takebackOfferable(doc, _, now))),
       "rematchOffer" -> color.flatMap(_ => doc.getAsOpt[String]("rematchOffer")),
       "rematch" -> rematch,
       "clock" -> timing,
