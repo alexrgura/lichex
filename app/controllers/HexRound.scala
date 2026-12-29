@@ -117,18 +117,24 @@ final class HexRound(env: Env) extends LilaController(env):
 
   private def engineAnalysis = OpenBodyOf(parse.json(4096)):
     val json = summon[BodyContext[JsValue]].body.body
-    (json \ "fen").asOpt[String].flatMap(HexFen.read) match
-      case None => fuccess(BadRequest("Invalid Gliński FEN"))
-      case Some(state) if Glinski.destinations(state.position).isEmpty =>
+    val request = for
+      state <- (json \ "fen").asOpt[String].flatMap(HexFen.read)
+      depth <- (json \ "depth").validateOpt[Int].asOpt.map(_.getOrElse(5)).filter(d => d >= 1 && d <= 8)
+      seconds <- (json \ "seconds").validateOpt[Int].asOpt.map(_.getOrElse(3)).filter(t => t >= 1 && t <= 15)
+    yield (state, depth, seconds)
+    request match
+      case None => fuccess(BadRequest("Invalid Gliński FEN or engine search limits"))
+      case Some((state, _, _)) if Glinski.destinations(state.position).isEmpty =>
         fuccess(UnprocessableEntity("This position has no legal moves."))
-      case Some(state) =>
-        engine.analyse(state).map:
+      case Some((state, depth, seconds)) =>
+        engine.analyse(state, depth, seconds).map:
           case Right(evaluation) =>
             noStore(Ok(Json.obj(
               "move" -> Glinski.recordedMove(state.position, evaluation.move),
               "cp" -> evaluation.cp,
               "depth" -> evaluation.depth,
-              "nodes" -> evaluation.nodes
+              "nodes" -> evaluation.nodes,
+              "timedOut" -> evaluation.timedOut
             )))
           case Left(LecotEngine.Failure.Busy) => TooManyRequests("The engine is busy. Try again.")
           case Left(LecotEngine.Failure.Unavailable) => ServiceUnavailable("Lecot’s engine is unavailable.")

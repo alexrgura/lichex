@@ -16,7 +16,7 @@ index 727fe69..dfe183f 100644
  serde = { version = "1", features = ["derive"] }
  serde-wasm-bindgen = "0.6"
 diff --git a/bindings/wasm/src/lib.rs b/bindings/wasm/src/lib.rs
-index 8c4642c..e40e9e1 100644
+index 8c4642c..5bcdc2c 100644
 --- a/bindings/wasm/src/lib.rs
 +++ b/bindings/wasm/src/lib.rs
 @@ -4,6 +4,8 @@ use wasm_bindgen::prelude::*;
@@ -28,7 +28,25 @@ index 8c4642c..e40e9e1 100644
  use hexchess_engine::inference::TractEvaluator;
  use hexchess_engine::mcts::{DirichletConfig, HeuristicEvaluator, MctsSearch};
  use hexchess_engine::movegen::{self, Move as EngineMove};
-@@ -89,6 +91,18 @@ impl Game {
+@@ -60,6 +62,17 @@ pub struct JsMctsResult {
+     pub policy: Vec<f32>,
+ }
+
++/// An analysis result with visited continuations and root outcome estimates.
++#[derive(Tsify, Serialize, Deserialize, Clone)]
++#[tsify(into_wasm_abi, from_wasm_abi)]
++pub struct JsAnalysis {
++    pub lines: Vec<Vec<JsMove>>,
++    pub wins: f32,
++    pub draws: f32,
++    pub losses: f32,
++    pub nodes: u32,
++}
++
+ /// Transposition-table stats.
+ #[derive(Tsify, Serialize, Deserialize, Clone, Copy)]
+ #[tsify(into_wasm_abi, from_wasm_abi)]
+@@ -89,6 +102,20 @@ impl Game {
          }
      }
 
@@ -36,7 +54,9 @@ index 8c4642c..e40e9e1 100644
 +    #[wasm_bindgen(js_name = "fromFen")]
 +    pub fn from_fen(fen: &str) -> Result<Game, JsError> {
 +        let board = hex_fen::read(fen).map_err(JsError::new)?;
-+        Ok(Game { state: GameState::from_board(board) })
++        Ok(Game {
++            state: GameState::from_board(board),
++        })
 +    }
 +
 +    /// Export the current position as a file-major Gliński FEN.
@@ -47,7 +67,7 @@ index 8c4642c..e40e9e1 100644
      /// Deep copy of this game.
      #[wasm_bindgen(js_name = "clone")]
      pub fn clone_game(&self) -> Game {
-@@ -307,6 +321,7 @@ impl AiPlayer {
+@@ -307,6 +334,7 @@ impl AiPlayer {
 
      /// Create an AI player that uses a neural-network model.
      /// `model_bytes` should be the contents of an ONNX model file.
@@ -55,6 +75,31 @@ index 8c4642c..e40e9e1 100644
      #[wasm_bindgen(js_name = "withModel")]
      pub fn with_model(simulations: u32, model_bytes: &[u8]) -> Result<AiPlayer, JsError> {
          let evaluator = TractEvaluator::from_bytes(model_bytes)
+@@ -354,6 +382,24 @@ impl AiPlayer {
+         }
+     }
+
++    /// Analyze the position and return distinct lines from the same search tree.
++    pub fn analyse(&mut self, game: &Game, lines: usize) -> JsAnalysis {
++        let result = self
++            .search
++            .search_with_temperature(&game.state, self.simulations, 0.0);
++        let lines = self.search.principal_variations(lines.clamp(1, 5), 8);
++        JsAnalysis {
++            lines: lines
++                .iter()
++                .map(|line| line.iter().map(JsMove::from_engine).collect())
++                .collect(),
++            wins: result.wdl[0],
++            draws: result.wdl[1],
++            losses: result.wdl[2],
++            nodes: result.nodes_searched,
++        }
++    }
++
+     /// Convenience: pick the best move greedily (temperature 0).
+     #[wasm_bindgen(js_name = "bestMove")]
+     pub fn best_move(&mut self, game: &Game) -> JsMove {
 diff --git a/engine/src/board.rs b/engine/src/board.rs
 index 96ddf2f..ea1dd80 100644
 --- a/engine/src/board.rs
@@ -347,7 +392,7 @@ index 88f991d..4f3af4a 100644
  pub mod mcts;
  pub mod minimax;
 diff --git a/engine/src/mcts.rs b/engine/src/mcts.rs
-index 500e389..1698c29 100644
+index 500e389..173ca5d 100644
 --- a/engine/src/mcts.rs
 +++ b/engine/src/mcts.rs
 @@ -541,7 +541,7 @@ impl TtKey {
@@ -359,3 +404,44 @@ index 500e389..1698c29 100644
          }
      }
  }
+@@ -1209,6 +1209,40 @@ impl MctsSearch {
+         }
+     }
+
++    /// Follow the most visited child at each ply, starting with distinct root moves.
++    pub fn principal_variations(&self, lines: usize, plies: usize) -> Vec<Vec<Move>> {
++        let mut children = self.nodes[0].children.clone();
++        children.sort_unstable_by_key(|&idx| std::cmp::Reverse((self.nodes[idx].visit_count, idx)));
++        if let Some(best) = self.last_selected_child_idx
++            && let Some(index) = children.iter().position(|&idx| idx == best)
++        {
++            children[..=index].rotate_right(1);
++        }
++
++        children
++            .into_iter()
++            .filter(|&idx| self.nodes[idx].visit_count > 0)
++            .take(lines)
++            .map(|idx| {
++                let mut next = Some(idx);
++                let mut line = Vec::new();
++                while let Some(idx) = next.filter(|_| line.len() < plies) {
++                    let node = &self.nodes[idx];
++                    if let Some(action) = node.action {
++                        line.push(action);
++                    }
++                    next = node
++                        .children
++                        .iter()
++                        .copied()
++                        .filter(|&child| self.nodes[child].visit_count > 0)
++                        .max_by_key(|&child| self.nodes[child].visit_count);
++                }
++                line
++            })
++            .collect()
++    }
++
+     /// Extract the search result after all simulations.
+     fn extract_result(&mut self, _state: &GameState, temperature: f32) -> SearchResult {
+         let num_indices = serialization::num_move_indices();

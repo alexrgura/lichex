@@ -15,12 +15,12 @@ final class LecotEngine(executable: Path)(using ExecutionContext, Scheduler):
 
   def available: Boolean = Files.isRegularFile(executable) && Files.isExecutable(executable)
 
-  def analyse(state: HexFen.State): Future[Either[Failure, Evaluation]] =
+  def analyse(state: HexFen.State, maxDepth: Int, seconds: Int): Future[Either[Failure, Evaluation]] =
     if !available then Future.successful(Left(Failure.Unavailable))
     else if !capacity.tryAcquire() then Future.successful(Left(Failure.Busy))
     else
       Future(blocking {
-        try search(state).toRight(Failure.NoSuggestion)
+        try search(state, maxDepth, seconds).toRight(Failure.NoSuggestion)
         catch
           case NonFatal(e) =>
             lila.log("hex.engine").warn("Lecot engine search failed", e)
@@ -28,35 +28,44 @@ final class LecotEngine(executable: Path)(using ExecutionContext, Scheduler):
         finally capacity.release()
       })
 
-  private def search(state: HexFen.State): Option[Evaluation] =
+  private def search(state: HexFen.State, maxDepth: Int, seconds: Int): Option[Evaluation] =
     val process = new ProcessBuilder(executable.toAbsolutePath.toString)
       .redirectError(ProcessBuilder.Redirect.DISCARD)
       .start()
-    val watchdog = summon[Scheduler].scheduleOnce(4.seconds) { process.destroyForcibly(); () }
+    val expired = new java.util.concurrent.atomic.AtomicBoolean(false)
+    val watchdog = summon[Scheduler].scheduleOnce(seconds.seconds):
+      expired.set(true)
+      process.destroyForcibly()
+      ()
     try
       val commands = process.outputWriter(java.nio.charset.StandardCharsets.US_ASCII)
       val output = process.inputReader(java.nio.charset.StandardCharsets.US_ASCII)
       try
-        commands.write(s"position fen ${state.fen}\ngo depth 3\n")
+        commands.write(s"position fen ${state.fen}\ngo depth $maxDepth\n")
         commands.flush()
         var evaluation = Option.empty[(Int, Int, Int, String)]
-        val best = Iterator.continually(output.readLine()).takeWhile(_ != null).take(24).find {
-          case info(depth, nodes, cp, move) =>
-            evaluation = for
-              d <- depth.toIntOption
-              n <- nodes.toIntOption
-              c <- cp.toIntOption
-            yield (d, n, c, move)
-            false
-          case bestMove(_) => true
-          case _ => false
-        }
+        var best = Option.empty[String]
+        try
+          Iterator.continually(output.readLine()).takeWhile(_ != null).take(24).takeWhile {
+            case info(depth, nodes, cp, move) =>
+              evaluation = for
+                d <- depth.toIntOption
+                n <- nodes.toIntOption
+                c <- cp.toIntOption
+              yield (d, n, c, move)
+              true
+            case bestMove(move) =>
+              best = Some(move)
+              false
+            case _ => true
+          }.foreach(_ => ())
+        catch case _: java.io.IOException if expired.get() => ()
         for
-          text <- best.collect { case bestMove(move) => move }
-          (depth, nodes, cp, evaluated) <- evaluation if evaluated == text
-          move <- HexFen.readMove(text)
+          (depth, nodes, cp, moveText) <- evaluation
+          if best.contains(moveText) || expired.get()
+          move <- HexFen.readMove(moveText)
           if Glinski.play(state.position, move).isDefined
-        yield Evaluation(move, if state.position.turn == "white" then cp else -cp, depth, nodes)
+        yield Evaluation(move, if state.position.turn == "white" then cp else -cp, depth, nodes, expired.get())
       finally output.close()
     finally
       process.destroyForcibly()
@@ -66,7 +75,7 @@ object LecotEngine:
   enum Failure:
     case Unavailable, Busy, NoSuggestion
 
-  case class Evaluation(move: Glinski.Move, cp: Int, depth: Int, nodes: Int)
+  case class Evaluation(move: Glinski.Move, cp: Int, depth: Int, nodes: Int, timedOut: Boolean)
 
   private val info = "info depth ([0-9]+) time \\S+ nodes ([0-9]+) score cp (-?[0-9]+) pv (\\S+)".r
   private val bestMove = "bestmove (\\S+)".r

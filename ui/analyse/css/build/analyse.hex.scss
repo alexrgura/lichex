@@ -42,20 +42,9 @@
     }
   }
 
-  &__engine-picker {
-    align-items: center;
-    padding-inline: 0.6rem;
-    border-bottom: $border;
-
-    select {
-      flex: 1;
-      min-width: 0;
-    }
-  }
-
   &__engine {
-    .ceval .fbt {
-      padding-inline: 0.65rem;
+    .ceval .cmn-toggle {
+      display: flex;
     }
 
     button.pv {
@@ -63,6 +52,12 @@
       background: transparent;
       width: 100%;
     }
+  }
+
+  &__wdl {
+    padding: 0.2rem 0.6rem;
+    font-size: 0.85rem;
+    background: $c-bg-zebra;
   }
 
   &__turn {

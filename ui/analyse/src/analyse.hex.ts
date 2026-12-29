@@ -17,7 +17,10 @@ import { SettingsCtrl } from './settingsCtrl';
 import { MoveTreeInteraction, renderMoveTree } from './treeView/treeView';
 import { renderReplayControls, type ReplayJump } from './view/controls';
 import {
+  defaultSearch,
   hexEngineIds,
+  searchOptions,
+  type SearchOptions,
   renderHexEngine,
   type HexEngineId,
   type HexEngineSelection,
@@ -73,11 +76,11 @@ function loadPosition(node: AnalysisNode, fen?: string, move?: RecordedMove): Pr
   });
 }
 
-async function searchLecot(fen: string): Promise<LecotEvaluation> {
+async function searchLecot(fen: string, { depth, seconds }: SearchOptions): Promise<LecotEvaluation> {
   const response = await fetch('/hex/analysis/engine', {
     method: 'POST',
     headers: analysisHeaders,
-    body: JSON.stringify({ fen }),
+    body: JSON.stringify({ fen, depth, seconds }),
   });
   if (!response.ok) throw new Error((await response.text()) || 'Engine unavailable.');
   return { ...(await response.json()), engine: 'lecot' };
@@ -97,6 +100,13 @@ function setup(root: HTMLElement): void {
         ? 'zero'
         : 'lecot';
   const selectedEngines = () => (engineSelection === 'both' ? hexEngineIds : [engineSelection]);
+  const budget = { ...defaultSearch };
+  for (const key of Object.keys(budget) as (keyof SearchOptions)[]) {
+    const saved = Number(localStorage.getItem(`hex-analysis.search.${key}`));
+    if (searchOptions[key].includes(saved)) budget[key] = saved;
+  }
+  let engineVersion = 0;
+  let settingsOpen = false;
   const nodes = new Map([[start.path, start]]);
   const settings = new SettingsCtrl(() => redrawMoves());
   let nextId = 1;
@@ -223,6 +233,23 @@ function setup(root: HTMLElement): void {
         available,
         selection: engineSelection,
         enabled: engineEnabled,
+        settingsOpen,
+        budget,
+        toggleSettings: () => {
+          settingsOpen = !settingsOpen;
+          redrawEngine();
+        },
+        changeBudget: (key, value) => {
+          if (!searchOptions[key].includes(value) || budget[key] === value) return;
+          budget[key] = value;
+          localStorage.setItem(`hex-analysis.search.${key}`, String(value));
+          engineVersion++;
+          nodes.forEach(node => delete node.evaluations);
+          engineErrors.clear();
+          zero.cancel?.();
+          redrawEngine();
+          updateEngines();
+        },
         rows: selectedEngines().map(engine => {
           const evaluation = engineEnabled ? current.evaluations?.[engine] : undefined;
           const error = engineErrors.get(engine);
@@ -236,7 +263,7 @@ function setup(root: HTMLElement): void {
                   ? i18n.site.gameOver
                   : evaluation
                     ? evaluation.engine === 'lecot'
-                      ? `${i18n.site.depthX(evaluation.depth)} • ${evaluation.nodes.toLocaleString()} nodes`
+                      ? `${i18n.site.depthX(evaluation.depth)} • ${evaluation.nodes.toLocaleString()} nodes${evaluation.timedOut ? ' • Time limit reached' : ''}`
                       : `Heuristic search • ${evaluation.nodes.toLocaleString()} visits`
                     : error?.node === current
                       ? error.message
@@ -246,22 +273,23 @@ function setup(root: HTMLElement): void {
         select: selection => {
           engineSelection = selection;
           localStorage.setItem('hex-analysis.engine', selection);
+          if (selection === 'lecot') zero.cancel?.();
           engineErrors.clear();
           redrawEngine();
           updateEngines();
         },
-        toggle: () => {
-          engineEnabled = !engineEnabled;
-          engineErrors.clear();
-          redrawEngine();
-          updateEngines();
-        },
-        play: engine => {
-          const evaluation = current.evaluations?.[engine];
-          if (evaluation && engineEnabled && selectedEngines().includes(engine)) void play(evaluation.move);
-        },
+        toggle: toggleEngine,
+        play: move => void play(move),
       }),
   });
+
+  function toggleEngine(enabled: boolean): void {
+    engineEnabled = enabled;
+    engineErrors.clear();
+    if (!enabled) zero.cancel?.();
+    redrawEngine();
+    updateEngines();
+  }
 
   function updateEngines(): void {
     if (engineEnabled) selectedEngines().forEach(engine => void updateEngine(engine));
@@ -278,44 +306,59 @@ function setup(root: HTMLElement): void {
       data?.status !== 'playing'
     )
       return;
+    const version = engineVersion;
     running.set(engine, node);
     redrawEngine();
     try {
       let evaluation: HexEvaluation;
-      if (engine === 'lecot') evaluation = await searchLecot(data.fen);
+      if (engine === 'lecot') evaluation = await searchLecot(data.fen, budget);
       else {
-        const result = await zero.search({ rootFen: baseFen, fen: data.fen, line: lineTo(node) });
+        const result = await zero.search({
+          rootFen: baseFen,
+          fen: data.fen,
+          line: lineTo(node),
+          simulations: budget.simulations,
+          lines: budget.lines,
+        });
         if ('error' in result) throw new Error(result.error);
-        const { move, value, nodes } = result;
-        if (
-          !data.destinations[move.from]?.includes(move.to) ||
-          needsPromotion(data.position, move) !== !!move.promotion
-        )
+        const lines = result.lines.filter(
+          ([move]) =>
+            move &&
+            data.destinations[move.from]?.includes(move.to) &&
+            needsPromotion(data.position, move) === !!move.promotion,
+        );
+        if (!lines.length)
           throw new Error('HexChess Zero did not return a legal suggestion for this position.');
-        const capture =
-          !!data.position.pieces[move.to] ||
-          (data.position.pieces[move.from]?.role === 'pawn' && data.position.enPassant?.to === move.to);
+        const [wins, draws, losses] = result.wdl;
         evaluation = {
           engine: 'zero',
-          move: { ...move, role: data.position.pieces[move.from]?.role, capture },
-          value: data.position.turn === 'white' ? value : -value,
-          nodes,
+          lines,
+          wdl: data.position.turn === 'white' ? [wins, draws, losses] : [losses, draws, wins],
+          nodes: result.nodes,
         };
       }
-      (node.evaluations ??= {})[engine] = evaluation;
+      if (version === engineVersion) (node.evaluations ??= {})[engine] = evaluation;
     } catch (error) {
-      engineErrors.set(engine, {
-        node,
-        message: error instanceof Error ? error.message : 'Engine unavailable.',
-      });
+      if (error instanceof DOMException && error.name === 'AbortError') return;
+      if (
+        version === engineVersion &&
+        node === current &&
+        engineEnabled &&
+        selectedEngines().includes(engine)
+      )
+        engineErrors.set(engine, {
+          node,
+          message: error instanceof Error ? error.message : 'Engine unavailable.',
+        });
     } finally {
       running.delete(engine);
       redrawEngine();
-      if (node !== current) updateEngines();
+      updateEngines();
     }
   }
 
   function show(node: AnalysisNode, data: AnalysisPosition, scroll = true): void {
+    if (node !== current) zero.cancel?.();
     node.data = data;
     node.ply = data.ply;
     current = node;
@@ -439,6 +482,11 @@ function setup(root: HTMLElement): void {
     if (event.shiftKey && event.key.toLowerCase() === 'i') {
       event.preventDefault();
       settings.set('inline', !settings.inline);
+      return;
+    }
+    if (event.key.toLowerCase() === 'l' && (available.lecot || available.zero)) {
+      event.preventDefault();
+      toggleEngine(!engineEnabled);
       return;
     }
     const key = replayKeys[event.key];

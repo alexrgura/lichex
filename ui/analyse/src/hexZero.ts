@@ -6,12 +6,17 @@ export interface ZeroRequest {
   rootFen?: string;
   fen: string;
   line: RecordedMove[];
+  simulations: number;
+  lines: number;
 }
 
-export type ZeroResponse = { move: RecordedMove; value: number; nodes: number } | { error: string };
+export type Wdl = [number, number, number];
+
+export type ZeroResponse = { lines: RecordedMove[][]; wdl: Wdl; nodes: number } | { error: string };
 
 export class HexZero {
   private worker?: Worker;
+  cancel?: () => void;
 
   search(position: Omit<ZeroRequest, 'module' | 'wasm'>): Promise<ZeroResponse> {
     const engineUrl = (file: string) =>
@@ -21,21 +26,23 @@ export class HexZero {
       { type: 'module' },
     ));
     return new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => {
+      const finish = () => {
+        clearTimeout(timeout);
+        this.cancel = undefined;
+      };
+      const fail = (error: Error | DOMException) => {
+        finish();
         worker.terminate();
         this.worker = undefined;
-        reject(new Error('HexChess Zero timed out.'));
-      }, 8000);
+        reject(error);
+      };
+      const timeout = setTimeout(() => fail(new Error('HexChess Zero timed out.')), 45000);
+      this.cancel = () => fail(new DOMException('Search canceled.', 'AbortError'));
       worker.onmessage = (event: MessageEvent<ZeroResponse>) => {
-        clearTimeout(timeout);
+        finish();
         resolve(event.data);
       };
-      worker.onerror = () => {
-        clearTimeout(timeout);
-        worker.terminate();
-        this.worker = undefined;
-        reject(new Error('Could not load HexChess Zero.'));
-      };
+      worker.onerror = () => fail(new Error('Could not load HexChess Zero.'));
       worker.postMessage({
         ...position,
         module: engineUrl('hexchess_wasm.js'),
