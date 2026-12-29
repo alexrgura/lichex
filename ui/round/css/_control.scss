@@ -88,8 +88,9 @@
       padding: 0.5em 0;
     }
 
-    a {
+    :is(a, button.yes, button.no) {
       flex: 1 0 3rem;
+      border: 0;
       font-size: 1.5em;
       line-height: 3em;
       background: $c-bg-box;
@@ -103,17 +104,17 @@
       color: $c-bad;
     }
 
-    a:hover {
+    :is(a, button.yes, button.no):hover {
       color: #fff;
       background: $c-good;
     }
 
-    a.no:hover {
+    .no:hover {
       background: $c-bad;
     }
 
     @include mq-is-col1 {
-      a {
+      :is(a, button.yes, button.no) {
         line-height: 1.6em;
         flex: 0 0 2.5rem;
         padding: 0 1.2em;

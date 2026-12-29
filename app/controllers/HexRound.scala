@@ -110,13 +110,10 @@ final class HexRound(env: Env) extends LilaController(env):
     games.find(bid(id)).one[Bdoc].map:
       case None => NotFound
       case Some(doc) =>
-        val history = doc.getAsOpt[List[String]]("moves").getOrElse(Nil)
+        val history = moveHistory(doc)
         if ply > history.size then NotFound
         else
-          val position = history.take(ply).foldLeft(Option(Glinski.initial)) { (current, json) =>
-            current.flatMap(pos => Glinski.replay(pos, Json.parse(json).as[Glinski.Move]))
-          }
-          position.fold(NotFound)(pos => noStore(Ok(Json.toJson(pos))))
+          replayHistory(history.take(ply)).fold(NotFound)(pos => noStore(Ok(Json.toJson(pos))))
 
   private def join(id: String) = OpenBody:
     val token = req.headers.get("X-Hex-Seat")
@@ -180,10 +177,16 @@ final class HexRound(env: Env) extends LilaController(env):
                     case _ => current.afterMove(position.turn, now)
                   patch ++ bdoc("clock" -> nextClock.document)
                 }
-                val history = Json.stringify(Glinski.recordedMove(position, submitted))
+                val recorded = Glinski.recordedMove(position, submitted)
+                val history = Json.stringify(clock.fold(recorded) { c =>
+                  recorded + ("clockBefore" -> Json.obj("white" -> c.white, "black" -> c.black))
+                })
+                val declined = readTakebackOffer(doc).filter(_.color != position.turn)
+                val set = declined.fold(update)(offer => update ++ takebackDecline(doc, offer.color, now))
+                val unset = bdoc("drawOffer" -> true) ++ declined.fold(bdoc())(_ => bdoc("takebackOffer" -> true))
                 games.update.one(
                   bdoc("_id" -> id, "revision" -> revision),
-                  bdoc("$set" -> update, "$unset" -> bdoc("drawOffer" -> true), "$push" -> bdoc("moves" -> history))
+                  bdoc("$set" -> set, "$unset" -> unset, "$push" -> bdoc("moves" -> history))
                 ).map(outcome => if outcome.n == 1 then NoContent else Conflict("Position changed"))
 
   private def chat(id: String) = OpenBodyOf(parse.json(4096)):
@@ -226,12 +229,15 @@ final class HexRound(env: Env) extends LilaController(env):
         val revision = doc.getAsOpt[Int]("revision").get
         val offer = doc.getAsOpt[String]("drawOffer")
         val opening = playedPlies(doc) < 2
+        val action = (json \ "action").asOpt[String]
         seat(doc, token) match
           case None => fuccess(Forbidden)
           case Some(_) if !(json \ "revision").asOpt[Int].contains(revision) => fuccess(Conflict("Position changed"))
           case Some(_) if result(doc, position, clock, now) != "playing" => fuccess(Conflict("Game is not active"))
+          case Some(color) if action.exists(a => a == "takeback-yes" || a == "takeback-no") =>
+            takeback(doc, id, color, action.contains("takeback-yes"), revision, position, clock, now)
           case Some(color) =>
-            val changes = (json \ "action").asOpt[String] match
+            val changes = action match
               case Some("abort") if opening => Some(bdoc("ended" -> "aborted", "abortedBy" -> color))
               case Some("resign") if !opening => Some(bdoc("ended" -> "resigned", "winner" -> Glinski.opposite(color)))
               case Some("draw") if !opening && offer.contains(Glinski.opposite(color)) => Some(bdoc("ended" -> "draw"))
@@ -247,6 +253,83 @@ final class HexRound(env: Env) extends LilaController(env):
                   bdoc("_id" -> id, "revision" -> revision),
                   bdoc("$set" -> (frozen ++ bdoc("revision" -> (revision + 1))))
                 ).map(outcome => if outcome.n == 1 then NoContent else Conflict("Position changed"))
+
+  private case class TakebackOffer(color: String, targetPly: Int)
+
+  private def readTakebackOffer(doc: Bdoc): Option[TakebackOffer] =
+    for
+      offer <- doc.getAsOpt[Bdoc]("takebackOffer")
+      color <- offer.getAsOpt[String]("color")
+      target <- offer.getAsOpt[Int]("targetPly")
+    yield TakebackOffer(color, target)
+
+  private def takebackOfferable(doc: Bdoc, color: String, now: Long): Boolean =
+    playedPlies(doc) >= 2 && readTakebackOffer(doc).isEmpty &&
+      doc.getAsOpt[Bdoc]("takebackDeclines").flatMap(_.getAsOpt[Bdoc](color))
+        .flatMap(_.getAsOpt[Long]("retryAt")).forall(_ <= now)
+
+  private def takebackDecline(doc: Bdoc, proposer: String, now: Long): Bdoc =
+    val count = doc.getAsOpt[Bdoc]("takebackDeclines").flatMap(_.getAsOpt[Bdoc](proposer))
+      .flatMap(_.getAsOpt[Int]("count")).getOrElse(0)
+    val declines = math.min(count + 1, 10)
+    bdoc(s"takebackDeclines.$proposer" -> bdoc(
+      "count" -> declines,
+      "retryAt" -> (now + declines * declines * 10_000L)
+    ))
+
+  private def takeback(
+      doc: Bdoc,
+      id: String,
+      color: String,
+      accept: Boolean,
+      revision: Int,
+      position: Glinski.Position,
+      clock: Option[Clock],
+      now: Long
+  ): Fu[Result] =
+    val bumped = bdoc("revision" -> (revision + 1))
+    def save(patch: Bdoc) =
+      games.update.one(bdoc("_id" -> id, "revision" -> revision), patch)
+        .map(outcome => if outcome.n == 1 then NoContent else Conflict("Position changed"))
+    readTakebackOffer(doc) match
+      case Some(offer) if !accept =>
+        save(bdoc(
+          "$set" -> (bumped ++ takebackDecline(doc, offer.color, now)),
+          "$unset" -> bdoc("takebackOffer" -> true)
+        ))
+      case Some(offer) if color != offer.color =>
+        val (kept, undone) = moveHistory(doc).splitAt(offer.targetPly)
+        replayHistory(kept) match
+          case Some(rewound) if undone.nonEmpty =>
+            val positionPatch = bumped ++ bdoc(
+              "position" -> Json.stringify(Json.toJson(rewound)),
+              "moves" -> kept
+            )
+            val patch = clock.fold(positionPatch) { c =>
+              val restored =
+                if kept.size < 2 then c.reset
+                else
+                  val before = Json.parse(undone.head) \ "clockBefore"
+                  val current = c.freeze(position.turn, now)
+                  current.copy(
+                    white = (before \ "white").asOpt[Long].getOrElse(current.white),
+                    black = (before \ "black").asOpt[Long].getOrElse(current.black),
+                    started = Some(now)
+                  )
+              positionPatch ++ bdoc("clock" -> restored.document)
+            }
+            save(bdoc(
+              "$set" -> patch,
+              "$unset" -> bdoc("takebackOffer" -> true, "drawOffer" -> true, "takebackDeclines" -> true)
+            ))
+          case _ => fuccess(Conflict("Could not rewind the game"))
+      case None if accept && takebackOfferable(doc, color, now) =>
+        val plies = if position.turn == color then 2 else 1
+        save(bdoc("$set" -> (bumped ++ bdoc("takebackOffer" -> bdoc(
+          "color" -> color,
+          "targetPly" -> (playedPlies(doc) - plies)
+        )))))
+      case _ => fuccess(BadRequest("Takeback is unavailable"))
 
   private def rematch(id: String) = OpenBodyOf(parse.json(4096)):
     val token = req.headers.get("X-Hex-Seat")
@@ -318,7 +401,14 @@ final class HexRound(env: Env) extends LilaController(env):
       val base = bdoc("initial" -> initial, "white" -> white, "black" -> black, "increment" -> increment)
       started.fold(base)(at => base ++ bdoc("started" -> at))
 
-  private def playedPlies(doc: Bdoc): Int = doc.getAsOpt[List[String]]("moves").fold(0)(_.size)
+  private def moveHistory(doc: Bdoc): List[String] = doc.getAsOpt[List[String]]("moves").getOrElse(Nil)
+
+  private def playedPlies(doc: Bdoc): Int = moveHistory(doc).size
+
+  private def replayHistory(history: List[String]): Option[Glinski.Position] =
+    history.foldLeft(Option(Glinski.initial)) { (current, json) =>
+      current.flatMap(pos => Glinski.replay(pos, Json.parse(json).as[Glinski.Move]))
+    }
 
   private def readClock(doc: Bdoc): Option[Clock] =
     doc.getAsOpt[Bdoc]("clock").flatMap { clock =>
@@ -362,7 +452,7 @@ final class HexRound(env: Env) extends LilaController(env):
     Json.parse(doc.getAsOpt[String]("position").get).as[Glinski.Position]
 
   private def moveRecords(doc: Bdoc): List[JsObject] =
-    val records = doc.getAsOpt[List[String]]("moves").getOrElse(Nil).map(Json.parse(_).as[JsObject])
+    val records = moveHistory(doc).map(json => Json.parse(json).as[JsObject] - "clockBefore")
     val lastLegacy = records.lastIndexWhere(record => (record \ "role").asOpt[String].isEmpty)
     if lastLegacy < 0 then records
     else
@@ -415,6 +505,8 @@ final class HexRound(env: Env) extends LilaController(env):
       "seat" -> color,
       "guest" -> guestColor(doc),
       "drawOffer" -> doc.getAsOpt[String]("drawOffer"),
+      "takebackOffer" -> color.filter(_ => active).flatMap(_ => readTakebackOffer(doc).map(_.color)),
+      "takebackable" -> (active && color.exists(takebackOfferable(doc, _, now))),
       "rematchOffer" -> color.flatMap(_ => doc.getAsOpt[String]("rematchOffer")),
       "rematch" -> rematch,
       "clock" -> timing,

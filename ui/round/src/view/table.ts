@@ -1,8 +1,9 @@
 import { h } from 'snabbdom';
 
 import { abortable, playable, drawableSwiss, resignable, takebackable, type TopOrBottom } from 'lib/game';
-import { licon, type LiconValue } from 'lib/licon';
-import { type LooseVNodes, hl, bind, toggleButton as boardMenuToggleButton, dataIcon } from 'lib/view';
+import { roundQuestion } from 'lib/game/view/roundAction';
+import { licon } from 'lib/licon';
+import { type LooseVNodes, hl, toggleButton as boardMenuToggleButton } from 'lib/view';
 
 import type RoundController from '../ctrl';
 import * as button from './button';
@@ -47,17 +48,8 @@ const prompt = (ctrl: RoundController) => {
   const o = ctrl.question();
   if (!o) return {};
 
-  const btn = (tpe: 'yes' | 'no', icon: LiconValue, text: string, action: () => void) =>
-    ctrl.nvui
-      ? hl('button', { hook: bind('click', action) }, text)
-      : hl(`a.${tpe}`, { attrs: dataIcon(icon), hook: bind('click', action) });
-
-  const noBtn = o.no && btn('no', o.no.icon || licon.X, o.no.text || i18n.site.decline, o.no.action);
-  const yesBtn =
-    o.yes && btn('yes', o.yes.icon || licon.Checkmark, o.yes.text || i18n.site.accept, o.yes.action);
-
   return {
-    promptVNode: hl('div.question', { key: o.prompt }, [noBtn, hl('p', o.prompt), yesBtn]),
+    promptVNode: roundQuestion(o, !!ctrl.nvui),
     isQuestion: o.no !== undefined || o.yes !== undefined,
   };
 };

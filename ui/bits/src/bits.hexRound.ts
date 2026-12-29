@@ -4,12 +4,13 @@ import { ChatCtrl } from 'lib/chat/chatCtrl';
 import { renderChat } from 'lib/chat/renderChat';
 import { ClockCtrl } from 'lib/game/clock/clockCtrl';
 import { renderClock } from 'lib/game/clock/clockView';
-import { confirmRoundAction, roundAction } from 'lib/game/view/roundAction';
+import { confirmRoundAction, roundAction, roundQuestion } from 'lib/game/view/roundAction';
 import { roundMoveRows, roundMovesTag, roundOpeningMessage, roundReplayTag, roundResult } from 'lib/game/view/roundMoves';
 import { roundRematchButtons } from 'lib/game/view/roundRematch';
 import { statusOf } from 'lib/game/view/status';
 import type { StatusName } from 'lib/game';
 import { licon } from 'lib/licon';
+import notify from 'lib/notification';
 import { ShowClockTenths } from 'lib/prefs';
 import { storage } from 'lib/storage';
 import { bind, hl, mountApp } from 'lib/view';
@@ -50,6 +51,8 @@ interface GameState {
   winner: Color | null;
   abortedBy: Color | null;
   drawOffer: Color | null;
+  takebackOffer: Color | null;
+  takebackable: boolean;
   rematchOffer: Color | null;
   rematch: { id: string; seat: string } | null;
   clock: ClockState | null;
@@ -316,6 +319,25 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
           ),
         ]);
       }
+      if (active && state?.takebackOffer) {
+        const ownTakeback = state.takebackOffer === state.seat;
+        return hl('div', [
+          hl('div.ricons.hex-mobile-actions', [mobileFlip]),
+          roundQuestion(
+            ownTakeback
+              ? {
+                  prompt: i18n.site.takebackPropositionSent,
+                  no: { text: i18n.site.cancel, action: () => void gameAction('takeback-no') },
+                }
+              : {
+                  prompt: i18n.site.yourOpponentProposesATakeback,
+                  no: { action: () => void gameAction('takeback-no') },
+                  yes: { icon: licon.Back, action: () => void gameAction('takeback-yes') },
+                },
+            site.blindMode,
+          ),
+        ]);
+      }
       const changeConfirmation = (action?: 'draw' | 'resign') => {
         confirming = action;
         redraw();
@@ -335,8 +357,16 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
                 () => changeConfirmation(),
               )
             : [
-                canAbort() &&
-                  roundAction('abort', licon.X, i18n.site.abortGame, canAbort, () => void gameAction('abort'), site.blindMode),
+                canAbort()
+                  ? roundAction('abort', licon.X, i18n.site.abortGame, canAbort, () => void gameAction('abort'), site.blindMode)
+                  : roundAction(
+                      'takeback-yes',
+                      licon.Back,
+                      i18n.site.proposeATakeback,
+                      () => !!state?.takebackable,
+                      () => void gameAction('takeback-yes'),
+                      site.blindMode,
+                    ),
                 roundAction(
                   'draw-yes',
                   licon.OneHalf,
@@ -554,6 +584,13 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
     }
     const boardChanged =
       !state || state.revision !== next.revision || state.status !== next.status || state.seat !== next.seat;
+    if (state && next.moves.length < state.moves.length) {
+      replay = undefined;
+      ++replayRequest;
+    }
+    if (state && next.takebackOffer && next.takebackOffer !== next.seat && next.takebackOffer !== state.takebackOffer)
+      notify(i18n.site.yourOpponentProposesATakeback);
+    const takebackChanged = state?.takebackable !== next.takebackable;
     state = next;
     updateClocks(next);
 
@@ -562,9 +599,9 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
       promotionPanel.hidden = true;
       displayPosition();
       redrawPlayers.forEach(redraw => redraw());
-      if (next.status !== 'playing') confirming = undefined;
-      redrawActions();
+      if (next.status !== 'playing' || next.takebackOffer) confirming = undefined;
     }
+    if (boardChanged || takebackChanged) redrawActions();
     const moveText = JSON.stringify([next.status, next.seat, next.moves]);
     if (moveText !== movesDisplay) {
       movesDisplay = moveText;
@@ -639,7 +676,7 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
     }
   }
 
-  async function gameAction(action: 'abort' | 'resign' | 'draw'): Promise<void> {
+  async function gameAction(action: 'abort' | 'resign' | 'draw' | 'takeback-yes' | 'takeback-no'): Promise<void> {
     if (!state || busy || !state.seat) return;
     busy = true;
     try {
