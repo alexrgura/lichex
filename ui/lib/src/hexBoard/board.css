@@ -18,3 +18,12 @@
   pointer-events: none;
   user-select: none;
 }
+.hex-board__coordinates--inside,
+.hex-board__coordinates--all {
+  fill: #fff5de;
+  stroke: #30261f;
+  stroke-width: 1.5px;
+  stroke-linejoin: round;
+  paint-order: stroke fill;
+  font-size: 9px;
+}

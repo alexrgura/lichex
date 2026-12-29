@@ -1,6 +1,7 @@
 export type Cell = Readonly<{ q: number; r: number }>;
 export type CellKey = `${number},${number}`;
 export type Color = 'white' | 'black';
+export type CoordinateMode = 'hidden' | 'outside' | 'inside' | 'all';
 export type Role = 'king' | 'queen' | 'rook' | 'bishop' | 'knight' | 'pawn';
 export type Piece = Readonly<{ color: Color; role: Role }>;
 export type Move = Readonly<{ from: CellKey; to: CellKey }>;
@@ -15,7 +16,7 @@ export interface BoardOptions {
   orientation: Color;
   pieceUrl: (piece: Piece) => string;
   cellLabel?: (key: CellKey) => string;
-  coordinates?: boolean;
+  coordinates?: CoordinateMode;
   onMove: (move: Move) => void;
 }
 
@@ -75,10 +76,10 @@ function svg<K extends keyof SVGElementTagNameMap>(name: K): SVGElementTagNameMa
   return document.createElementNS(svgNamespace, name);
 }
 
-function drawCoordinates(group: SVGGElement, orientation: Color): void {
+function drawCoordinates(group: SVGGElement, orientation: Color, mode: CoordinateMode): void {
   group.replaceChildren();
 
-  function label(kind: 'file' | 'rank', text: string, x: number, y: number): void {
+  function label(kind: 'file' | 'rank' | 'square', text: string, x: number, y: number): void {
     const element = svg('text');
     element.dataset[kind] = text;
     element.setAttribute('x', String(x));
@@ -87,22 +88,30 @@ function drawCoordinates(group: SVGGElement, orientation: Color): void {
     group.append(element);
   }
 
+  if (mode === 'all') {
+    for (const cell of cells) {
+      const { x, y } = project(cell, orientation);
+      label('square', glinskiCoordinate(cellKey(cell)), x, y + 17);
+    }
+    return;
+  }
+
+  const inside = mode === 'inside';
   const sign = orientation === 'white' ? 1 : -1;
   for (let r = -radius; r <= radius; r++) {
     // File labels follow the edge at rank one, which flips with the board.
     const { x, y } = project({ q: firstQ(r), r }, orientation);
-    label('file', files[r + radius], x, y + sign * (width / 2 + 10));
+    label('file', files[r + radius], x, y + sign * (inside ? 16 : width / 2 + 10));
   }
 
   for (let rank = 1; rank <= radius * 2 + 1; rank++) {
-    // The longest ranks reach the outer files. Above rank six the endpoints
-    // follow the diagonal, so place the labels toward the open corners.
+    // The longest ranks reach the outer files. The shorter ranks follow the diagonals.
     const edge = Math.min(radius, radius * 2 + 1 - rank);
     for (const side of [-1, 1]) {
       const r = side * sign * edge;
       const q = firstQ(r) + rank - 1;
       const { x, y } = project({ q, r }, orientation);
-      label('rank', String(rank), x + side * (size + 10), y - sign * width / 4);
+      label('rank', String(rank), x + side * (inside ? 11 : size + 10), y - sign * (inside ? 13 : width / 4));
     }
   }
 }
@@ -129,12 +138,13 @@ export function mountHexBoard(host: HTMLElement, initial: Position, options: Boa
 
   const board = svg('svg');
   board.classList.add('hex-board');
-  const gutter = options.coordinates === false ? 0 : 18;
+  const coordinateMode = options.coordinates ?? 'outside';
+  const gutter = coordinateMode === 'outside' ? 18 : 0;
   const viewWidth = height + gutter;
   const viewHeight = bounds + gutter;
   board.setAttribute('viewBox', `${-viewWidth} ${-viewHeight} ${viewWidth * 2} ${viewHeight * 2}`);
   const coordinates = svg('g');
-  coordinates.classList.add('hex-board__coordinates');
+  coordinates.classList.add('hex-board__coordinates', `hex-board__coordinates--${coordinateMode}`);
   coordinates.setAttribute('aria-hidden', 'true');
   board.setAttribute('role', 'group');
   board.setAttribute('aria-label', 'Hexagonal chessboard');
@@ -186,10 +196,11 @@ export function mountHexBoard(host: HTMLElement, initial: Position, options: Boa
     tile.setAttribute('points', corners);
     tile.classList.add('hex-board__tile', `hex-board__tone-${((cell.q - cell.r) % 3 + 3) % 3}`);
     const image = svg('image');
-    image.setAttribute('x', '-19');
-    image.setAttribute('y', '-19');
-    image.setAttribute('width', '38');
-    image.setAttribute('height', '38');
+    const annotated = coordinateMode === 'all';
+    image.setAttribute('x', annotated ? '-17' : '-19');
+    image.setAttribute('y', annotated ? '-21' : '-19');
+    image.setAttribute('width', annotated ? '34' : '38');
+    image.setAttribute('height', annotated ? '34' : '38');
     image.setAttribute('pointer-events', 'none');
     const dot = svg('circle');
     dot.setAttribute('r', '6');
@@ -221,8 +232,8 @@ export function mountHexBoard(host: HTMLElement, initial: Position, options: Boa
     });
     board.append(group);
   }
-  if (options.coordinates !== false) {
-    drawCoordinates(coordinates, orientation);
+  if (coordinateMode !== 'hidden') {
+    drawCoordinates(coordinates, orientation, coordinateMode);
     board.append(coordinates);
   }
   host.append(board);
@@ -236,7 +247,7 @@ export function mountHexBoard(host: HTMLElement, initial: Position, options: Boa
     },
     setOrientation(next: Color) {
       orientation = next;
-      if (options.coordinates !== false) drawCoordinates(coordinates, orientation);
+      if (coordinateMode !== 'hidden') drawCoordinates(coordinates, orientation, coordinateMode);
       render();
     },
     destroy() {

@@ -11,7 +11,7 @@ import { ShowClockTenths } from 'lib/prefs';
 import { bind, hl, mountApp } from 'lib/view';
 import { createHexChallenge, hexInviteKey, hexSeatKey } from 'lib/hexBoard/challenge';
 import { glinskiCoordinate, mountHexBoard } from 'lib/hexBoard/board';
-import type { CellKey, Color, Move, Piece, Position, Role } from 'lib/hexBoard/board';
+import type { CellKey, Color, CoordinateMode, Move, Piece, Position, Role } from 'lib/hexBoard/board';
 
 interface RoundPosition {
   pieces: Record<CellKey, Piece>;
@@ -165,6 +165,14 @@ function setupWaiting(id: string, status: HTMLElement, root: HTMLElement): void 
   void refresh();
 }
 
+function boardCoordinates(): CoordinateMode {
+  const settings = document.body.classList;
+  if (settings.contains('coords-no')) return 'hidden';
+  if (settings.contains('coords-all')) return 'all';
+  if (settings.contains('coords-out')) return 'outside';
+  return 'inside';
+}
+
 function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
   const endpoint = `/hex/games/${id}`;
   const token = readSeat(id);
@@ -191,6 +199,7 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
     { pieces: new Map(), destinations: new Map() },
     {
       orientation,
+      coordinates: boardCoordinates(),
       pieceUrl: ({ color, role }) => `/assets/piece/cburnett/${color[0]}${roleLetters[role]}.svg`,
       onMove: move => void sendMove(move),
     },
