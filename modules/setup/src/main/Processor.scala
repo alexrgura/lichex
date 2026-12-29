@@ -30,14 +30,24 @@ final private[setup] class Processor(
       config: HookConfig,
       sri: lila.core.socket.Sri,
       sid: Option[SessionId],
-      blocking: lila.core.pool.Blocking
+      blocking: lila.core.pool.Blocking,
+      glinski: Boolean = false
   )(using me: Option[UserWithPerfs]): Fu[Processor.HookResult] =
     import Processor.HookResult.*
     config.hook(sri, me, sid, blocking) match
       case Left(hook) =>
         fuccess:
-          Bus.pub(SetupBus.AddHook(hook))
-          Created(hook.id)
+          val configured =
+            if glinski then hook.copy(
+              variant = chess.variant.Standard.id,
+              rated = chess.Rated.No,
+              color = lila.lobby.TriColor.Random,
+              glinski = true
+            )
+            else hook
+          Bus.pub(SetupBus.AddHook(configured))
+          Created(configured.id)
+      case Right(_) if glinski => fuccess(Refused)
       case Right(Some(seek)) => me.fold(fuccess(Refused))(u => createSeekIfAllowed(seek, u.id))
       case _ => fuccess(Refused)
 

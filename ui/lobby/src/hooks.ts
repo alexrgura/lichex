@@ -21,8 +21,10 @@ export default class LobbyHooks {
   };
 
   add = (hook: Hook) => {
+    if (this.find(hook.id)) return;
     this.init(hook);
     this.hooks.push(hook);
+    if (!this.stepping) this.stepHooks.push(hook);
   };
 
   setAll = (hooks: Hook[]) => {

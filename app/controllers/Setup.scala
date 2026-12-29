@@ -105,17 +105,22 @@ final class Setup(
           userConfig =>
             limit.setupPost.use(rateLimited):
               limit.setupAnonHook(req.ipAddress, () => rateLimited): () =>
-                for
-                  me <- ctx.user.traverse(env.user.api.withPerfs)
-                  given Perf = me.fold(lila.rating.Perf.default)(_.perfs(userConfig.perfType))
-                  blocking <- ctx.userId.so(env.relation.api.fetchBlocking)
-                  res <- processor.hook(
-                    userConfig.withinLimits,
-                    sri,
-                    req.sid,
-                    lila.core.pool.Blocking(blocking)
-                  )(using me)
-                yield hookResponse(res)
+                val glinski = get("variant").contains("glinski")
+                if glinski && !env.config.getOptional[Boolean]("hex.local.enabled").contains(true) then
+                  fuccess(NotFound)
+                else
+                  for
+                    me <- ctx.user.traverse(env.user.api.withPerfs)
+                    given Perf = me.fold(lila.rating.Perf.default)(_.perfs(userConfig.perfType))
+                    blocking <- ctx.userId.so(env.relation.api.fetchBlocking)
+                    res <- processor.hook(
+                      userConfig.withinLimits,
+                      sri,
+                      req.sid,
+                      lila.core.pool.Blocking(blocking),
+                      glinski = glinski
+                    )(using me)
+                  yield hookResponse(res)
         )
 
   def like(sri: Sri, gameId: GameId) = Open:

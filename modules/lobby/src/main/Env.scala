@@ -17,7 +17,8 @@ final class Env(
     poolApi: lila.core.pool.PoolApi,
     cacheApi: lila.memo.CacheApi,
     userTrustApi: lila.core.security.UserTrustApi,
-    socketKit: lila.core.socket.SocketKit
+    socketKit: lila.core.socket.SocketKit,
+    glinskiGame: GlinskiLobbyGame
 )(using
     Executor,
     Scheduler,

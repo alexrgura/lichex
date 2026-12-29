@@ -84,6 +84,10 @@ final private class LobbySyncActor(
       socket ! msg
       remove(hook)
 
+    case msg: JoinGlinskiHook =>
+      socket ! msg
+      remove(msg.hook)
+
     case msg @ JoinSeek(_, seek, game, _) =>
       onStart.exec(game.id)
       seekApi.archive(seek, game.id)
@@ -141,7 +145,7 @@ final private class LobbySyncActor(
         if _ then () else f
 
   private def biteHook(hookId: String, sri: Sri, user: Option[LobbyUser]) =
-    hookRepo.byId(hookId).foreach { hook =>
+    hookRepo.byId(hookId).filter(hook => hook.sri != sri && biter.canJoin(hook, user)).foreach { hook =>
       remove(hook)
       hookRepo.bySri(sri).foreach(remove)
       biter(hook, sri, user).foreach(this.!)

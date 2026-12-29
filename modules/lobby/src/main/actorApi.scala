@@ -10,6 +10,12 @@ private case class CancelHook(sri: Sri)
 private case class CancelSeek(seekId: String, user: LobbyUser)
 private case class BiteHook(hookId: String, sri: Sri, user: Option[LobbyUser])
 private case class BiteSeek(seekId: String, user: LobbyUser)
+private case class JoinGlinskiHook(
+    sri: Sri,
+    hook: Hook,
+    urls: chess.ByColor[String],
+    creatorColor: Color
+)
 private case class JoinHook(sri: Sri, hook: Hook, game: Game, creatorColor: Color)
 private case class JoinSeek(userId: UserId, seek: Seek, game: Game, creatorColor: Color)
 private case class HookSub(member: LobbySocket.Member, value: Boolean)

@@ -3,18 +3,26 @@ package lila.lobby
 import chess.{ ByColor, Game as ChessGame }
 
 import lila.core.socket.Sri
-import lila.core.user.{ GameUsers, WithPerf }
+import lila.core.user.GameUsers
 
 final private class Biter(
     userApi: lila.core.user.UserApi,
     gameRepo: lila.core.game.GameRepo,
-    newPlayer: lila.core.game.NewPlayer
+    newPlayer: lila.core.game.NewPlayer,
+    glinskiGame: GlinskiLobbyGame
 )(using Executor)(using idGenerator: lila.core.game.IdGenerator):
 
-  def apply(hook: Hook, sri: Sri, user: Option[LobbyUser]): Fu[JoinHook] =
-    if canJoin(hook, user)
-    then join(hook, sri, user)
-    else fufail(s"$user cannot bite hook $hook")
+  def apply(hook: Hook, sri: Sri, user: Option[LobbyUser]): Fu[JoinHook | JoinGlinskiHook] =
+    if !canJoin(hook, user) then fufail(s"$user cannot bite hook $hook")
+    else if hook.glinski then
+      for
+        ownerColor <- assignCreatorColor(hook.userId, user.map(_.id), hook.color)
+        owner = hook.user.map(_.username)
+        opponent = user.map(_.username)
+        players = ownerColor.fold(ByColor(owner, opponent), ByColor(opponent, owner))
+        urls <- glinskiGame.start(hook.clock, players, ownerColor)
+      yield JoinGlinskiHook(sri, hook, urls, ownerColor)
+    else join(hook, sri, user)
 
   def apply(seek: Seek, user: LobbyUser): Fu[JoinSeek] =
     if canJoin(seek, user)
@@ -25,7 +33,7 @@ final private class Biter(
     for
       users <- userApi.gamePlayersAny(ByColor(lobbyUserOption.map(_.id), hook.userId), hook.perfType)
       (joiner, owner) = users.toPair
-      ownerColor <- assignCreatorColor(owner, joiner, hook.color)
+      ownerColor <- assignCreatorColor(owner.map(_.id), joiner.map(_.id), hook.color)
       game <- idGenerator.withUniqueId:
         makeGame(
           hook,
@@ -42,7 +50,7 @@ final private class Biter(
         .gamePlayersLoggedIn(ByColor(lobbyUser.id, seek.user.id), seek.perfType)
         .orFail(s"No such seek users: $seek")
       (joiner, owner) = users.toPair
-      ownerColor <- assignCreatorColor(owner.some, joiner.some, TriColor.Random)
+      ownerColor <- assignCreatorColor(owner.id.some, joiner.id.some, TriColor.Random)
       game <- idGenerator.withUniqueId:
         makeGame(
           seek,
@@ -52,14 +60,14 @@ final private class Biter(
     yield JoinSeek(joiner.id, seek, game, ownerColor)
 
   private def assignCreatorColor(
-      creator: Option[WithPerf],
-      joiner: Option[WithPerf],
+      creator: Option[UserId],
+      joiner: Option[UserId],
       color: TriColor
   ): Fu[Color] =
     color match
-      case TriColor.Random => userApi.firstGetsWhite(creator.map(_.id), joiner.map(_.id)).map(Color.fromWhite)
+      case TriColor.Random => userApi.firstGetsWhite(creator, joiner).map(Color.fromWhite)
       case fixed =>
-        creator.map(_.id).foreach(userApi.incColor(_, fixed.resolve()))
+        creator.foreach(userApi.incColor(_, fixed.resolve()))
         fuccess(fixed.resolve())
 
   private def makeGame(hook: Hook, users: GameUsers) = lila.core.game
@@ -95,7 +103,7 @@ final private class Biter(
         !hook.userId.contains(u.id) &&
         !hook.userId.so(u.blocking.value.contains) &&
         !hook.user.so(_.blocking).value.contains(u.id) &&
-        hook.ratingRangeOrDefault.contains(u.ratingAt(hook.perfType))
+        (hook.glinski || hook.ratingRangeOrDefault.contains(u.ratingAt(hook.perfType)))
 
   def canJoin(seek: Seek, user: LobbyUser): Boolean =
     seek.user.id != user.id &&

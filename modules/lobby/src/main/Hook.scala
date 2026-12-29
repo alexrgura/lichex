@@ -24,7 +24,8 @@ case class Hook(
     user: Option[LobbyUser],
     ratingRange: RatingRange,
     createdAt: Instant,
-    boardApi: Boolean
+    boardApi: Boolean,
+    glinski: Boolean = false
 ):
 
   val realVariant = Variant.orDefault(variant)
@@ -34,14 +35,14 @@ case class Hook(
   def compatibleWith(h: Hook) =
     isAuth == h.isAuth &&
       rated == h.rated &&
-      variant == h.variant &&
+      variant == h.variant && glinski == h.glinski &&
       clock == h.clock &&
       color.compatibleWith(h.color) &&
       ratingRangeCompatibleWith(h) && h.ratingRangeCompatibleWith(this) &&
       (userId.isEmpty || userId != h.userId)
 
   private def ratingRangeCompatibleWith(h: Hook) =
-    !isAuth || h.rating.so(ratingRangeOrDefault.contains)
+    glinski || !isAuth || h.rating.so(ratingRangeOrDefault.contains)
 
   lazy val manualRatingRange = isAuth.so(ratingRange.ifNotDefault)
 
@@ -59,7 +60,7 @@ case class Hook(
 
   lazy val perfType: PerfType = lila.rating.PerfType(realVariant, speed)
 
-  lazy val perf: Option[LobbyPerf] = user.map(_.perfAt(perfType))
+  lazy val perf: Option[LobbyPerf] = if glinski then None else user.map(_.perfAt(perfType))
   def rating: Option[IntRating] = perf.map(_.rating)
   def provisional = perf.forall(_.provisional.yes)
 
@@ -73,12 +74,13 @@ case class Hook(
       "s" -> speed.id,
       "i" -> (if clock.incrementSeconds > 0 then 1 else 0)
     )
+    .add("variant" -> Option.when(glinski)("glinski"))
     .add("prov" -> perf.so(_.provisional))
     .add("u" -> user.map(_.username))
     .add("rating" -> rating)
     .add("ra" -> rated.yes.option(1))
 
-  def seemsCompatibleWithPools = rated.yes && realVariant.standard && color == TriColor.Random
+  def seemsCompatibleWithPools = !glinski && rated.yes && realVariant.standard && color == TriColor.Random
 
   def compatibleWithPools(using isClockCompatible: IsClockCompatible) =
     seemsCompatibleWithPools && isClockCompatible.exec(clock)

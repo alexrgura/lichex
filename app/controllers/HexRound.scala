@@ -1,22 +1,21 @@
 package controllers
 
-import java.util.UUID
 import java.util.concurrent.{ ConcurrentHashMap, Semaphore }
 
 import play.api.libs.json.*
 import play.api.mvc.{ AnyContent, RequestHeader, Result }
 import play.api.routing.Router
 
-import lila.app.{ *, given }
-import lila.app.hex.{ Glinski, HexFen, LecotEngine, ZeroEngine }
-import lila.core.config.CollName
-import lila.db.dsl.{ *, given }
+import lila.app.*
+import lila.app.hex.{ Glinski, HexFen, HexGames, LecotEngine, ZeroEngine }
+import lila.db.dsl.*
 
 final class HexRound(env: Env) extends LilaController(env):
 
   import Glinski.given
+  import HexGames.{ Clock, key, newGame }
 
-  private lazy val games = env.mongo.mainDb(CollName("local_hex_game"))
+  private val games = env.hexGames.collection
   private lazy val engine = LecotEngine(
     env.getFile.exec(env.config.getOptional[String]("hex.local.engine.path")
       .getOrElse("target/hex-engine/hex_chess_engine")).toPath
@@ -48,16 +47,10 @@ final class HexRound(env: Env) extends LilaController(env):
   private val actionPath = "/hex/games/([0-9a-f]{32})/action".r
   private val rematchPath = "/hex/games/([0-9a-f]{32})/rematch".r
   private val computerPath = "/hex/games/([0-9a-f]{32})/computer".r
-  private val lobbyJoinPath = "/hex/lobby/([0-9a-f]{32})/join".r
-  private val lobbyKeepalivePath = "/hex/lobby/([0-9a-f]{32})/keepalive".r
   private val movePath = "/hex/games/([0-9a-f]{32})/move".r
 
   val router: Router = Router.from:
     case Route("GET", "/hex") => index
-    case Route("GET", "/hex/lobby") => lobby
-    case Route("POST", "/hex/lobby") => lobbyCreate
-    case Route("POST", lobbyJoinPath(id)) => lobbyJoin(id)
-    case Route("POST", lobbyKeepalivePath(id)) => lobbyKeepalive(id)
     case Route("GET", "/hex/analysis") => freeAnalysis
     case Route("POST", "/hex/analysis") => analysePosition
     case Route("POST", "/hex/analysis/engine") => engineAnalysis
@@ -74,7 +67,6 @@ final class HexRound(env: Env) extends LilaController(env):
     case Route("POST", actionPath(id)) => gameAction(id)
     case Route("POST", rematchPath(id)) => rematch(id)
 
-  private def key() = UUID.randomUUID().toString.replace("-", "")
 
   private def index = Open:
     Ok.page(views.hexRound.page(None))
@@ -185,9 +177,7 @@ final class HexRound(env: Env) extends LilaController(env):
         else if java.util.concurrent.ThreadLocalRandom.current().nextBoolean() then "white"
         else "black"
       val guest = Glinski.opposite(homeColor)
-      val initial = math.round(minutes * 60_000)
-      val base = if initial == 0 then increment * 1000L else initial
-      val clock = Option.when(base > 0)(Clock(initial, base, base, increment * 1000L, None))
+      val clock = Clock.initial(math.round(minutes * 60_000), increment * 1000L)
       games.insert.one(newGame(id, white, black, guest, joined = ai.isDefined, clock, ai)).map: _ =>
         val (hostSeat, invite) = if homeColor == "white" then white -> black else black -> white
         noStore(Created(Json.obj(
@@ -197,163 +187,7 @@ final class HexRound(env: Env) extends LilaController(env):
           "white" -> Option.when(homeColor == "white")(hostSeat)
         )))
 
-  private def newGame(
-      id: String,
-      white: String,
-      black: String,
-      guest: String,
-      joined: Boolean,
-      clock: Option[Clock],
-      ai: Option[Int]
-  ) =
-    val doc = bdoc(
-      "_id" -> id,
-      "white" -> white,
-      "black" -> black,
-      "joined" -> joined,
-      "guest" -> guest,
-      "revision" -> 0,
-      "position" -> Json.stringify(Json.toJson(Glinski.initial))
-    )
-    val timed = clock.fold(doc)(c => doc ++ bdoc("clock" -> c.document))
-    ai.fold(timed)(level => timed ++ bdoc("zeroLevel" -> level))
-
-  private def openLobby =
-    bdoc("lobbyUntil" -> bdoc("$gt" -> nowInstant), "joined" -> false, "cancelled" -> bdoc("$ne" -> true))
-
   private def lobbyHost(doc: Bdoc) = doc.getAsOpt[Bdoc]("lobbyHost")
-
-  private def lobby = Open:
-    if !hexEnabled then fuccess(NotFound)
-    else
-      val token = req.headers.get("X-Hex-Seat")
-      val criteria = openLobby ++ bdoc(
-        "lobbyHost.auth" -> ctx.isAuth,
-        "lobbyHost.lame" -> ctx.user.exists(_.lame)
-      )
-      games.find(criteria).sort(bdoc("lobbyUntil" -> -1)).cursor[Bdoc]().list(100).flatMap: docs =>
-        val users = docs.flatMap(doc => lobbyHost(doc).flatMap(_.getAsOpt[UserId]("id")))
-        val visibility = ctx.userId.filter(_ => users.nonEmpty).fold(fuccess(Set.empty[UserId])) { me =>
-          env.relation.api.filterBlocked(me, users).zip(env.relation.api.filterBlocking(users, me))
-            .map((blocked, blocking) => blocked ++ blocking)
-        }
-        visibility.map: blocked =>
-          val hooks = docs.flatMap: doc =>
-            for
-              id <- doc.getAsOpt[String]("_id")
-              host <- lobbyHost(doc)
-              hostId = host.getAsOpt[UserId]("id")
-              ownSession = req.sid.exists(sid => host.getAsOpt[String]("sid").contains(sid.value))
-              if !hostId.exists(blocked.contains)
-              if !(ownSession || hostId.exists(ctx.userId.contains)) || seat(doc, token).isDefined
-              c <- readClock(doc)
-            yield
-              val config = chess.Clock.Config(
-                chess.Clock.LimitSeconds((c.initial / 1000).toInt),
-                chess.Clock.IncrementSeconds((c.increment / 1000).toInt)
-              )
-              val speed = chess.Speed(config)
-              Json.obj(
-                "id" -> id,
-                "clock" -> config.show,
-                "t" -> config.estimateTotalSeconds,
-                "s" -> speed.id.value,
-                "i" -> (if c.increment > 0 then 1 else 0),
-                "variant" -> "glinski",
-                "perf" -> speed.key.value,
-                "u" -> host.getAsOpt[String]("name")
-              )
-          noStore(Ok(JsArray(hooks)))
-
-  private def lobbyCreate = OpenBodyOf(parse.json(4096)):
-    if !hexEnabled then fuccess(NotFound)
-    else NoBot:
-      NoPlaybanOrCurrent:
-        limit.setupPost.use(rateLimited):
-          limit.setupAnonHook(req.ipAddress, () => rateLimited): () =>
-            val json = summon[BodyContext[JsValue]].body.body
-            val clock = for
-              minutes <- (json \ "minutes").asOpt[Double]
-              increment <- (json \ "increment").asOpt[Int]
-              if minutes.isFinite && minutes >= 0 && minutes <= 180 && increment >= 0 && increment <= 180
-              initial = math.round(minutes * 60_000)
-              base = if initial == 0 then increment * 1000L else initial
-              if base > 0 && initial % 1000 == 0
-            yield Clock(initial, base, base, increment * 1000L, None)
-            clock match
-              case None => fuccess(BadRequest("Invalid time control"))
-              case Some(c) =>
-                val id = key()
-                val white = key()
-                val black = key()
-                val guest = if java.util.concurrent.ThreadLocalRandom.current().nextBoolean() then "black" else "white"
-                val host = bdoc(
-                  "auth" -> ctx.isAuth,
-                  "lame" -> ctx.user.exists(_.lame),
-                  "id" -> ctx.userId,
-                  "name" -> ctx.user.map(_.username.value),
-                  "sid" -> req.sid.map(_.value)
-                )
-                val doc = newGame(id, white, black, guest, joined = false, Some(c), None) ++
-                  bdoc("lobbyHost" -> host, "lobbyUntil" -> nowInstant.plusSeconds(45))
-                games.insert.one(doc).map: _ =>
-                  noStore(Created(Json.obj("id" -> id, "seat" -> (if guest == "black" then white else black))))
-
-  private def lobbyJoin(id: String) = OpenBodyOf(parse.json(4096)):
-    if !hexEnabled then fuccess(NotFound)
-    else NoBot:
-      NoPlaybanOrCurrent:
-        limit.setupPost.use(rateLimited):
-          val selector = bid(id) ++ openLobby
-          games.find(selector).one[Bdoc].flatMap(_.flatMap(doc => lobbyHost(doc).map(doc -> _)) match
-            case None => fuccess(Conflict("Challenge is no longer available"))
-            case Some((doc, host)) =>
-              val hostId = host.getAsOpt[UserId]("id")
-              val hostSession = host.getAsOpt[String]("sid")
-              val sameSession = req.sid.exists(sid => hostSession.contains(sid.value))
-              val sameSeat = seat(doc, req.headers.get("X-Hex-Seat")).isDefined
-              if hostId.isDefined != ctx.isAuth ||
-                  hostId.exists(ctx.userId.contains) || sameSession || sameSeat ||
-                  host.getAsOpt[Boolean]("lame").contains(true) != ctx.user.exists(_.lame)
-              then fuccess(Forbidden)
-              else
-                val blocked = for
-                  owner <- hostId
-                  joiner <- ctx.userId
-                yield env.relation.api.fetchBlocks(owner, joiner).zip(env.relation.api.fetchBlocks(joiner, owner))
-                  .map((a, b) => a || b)
-                blocked.getOrElse(fuFalse).flatMap:
-                  case true => fuccess(Forbidden)
-                  case false =>
-                    val fields = bdoc("joined" -> true, "lobbyGuestName" -> ctx.user.map(_.username.value))
-                    games.update.one(
-                      bid(id) ++ openLobby,
-                      bdoc("$set" -> fields, "$unset" -> bdoc("lobbyUntil" -> true))
-                    ).map: outcome =>
-                      if outcome.n == 1 then
-                        noStore(Ok(Json.obj("id" -> id, "seat" -> doc.getAsOpt[String](guestColor(doc)).get)))
-                      else Conflict("Challenge is no longer available")
-          )
-
-  private def lobbyKeepalive(id: String) = OpenBodyOf(parse.json(4096)):
-    val token = req.headers.get("X-Hex-Seat")
-    if !hexEnabled then fuccess(NotFound)
-    else
-      games.find(bid(id)).one[Bdoc].flatMap:
-        case Some(doc) if lobbyHost(doc).isDefined && seat(doc, token).exists(_ != guestColor(doc)) =>
-          if doc.getAsOpt[Boolean]("joined").contains(true) then fuccess(noStore(Ok(Json.obj("joined" -> true))))
-          else
-            games.update.one(
-              bid(id) ++ openLobby,
-              bset("lobbyUntil" -> nowInstant.plusSeconds(45))
-            ).flatMap: outcome =>
-              if outcome.n == 1 then fuccess(noStore(Ok(Json.obj("joined" -> false))))
-              else
-                games.find(bid(id)).one[Bdoc].map:
-                  case Some(current) if current.getAsOpt[Boolean]("joined").contains(true) =>
-                    noStore(Ok(Json.obj("joined" -> true)))
-                  case _ => NotFound
-        case _ => fuccess(NotFound)
 
   private def state(id: String) = Open:
     val token = req.headers.get("X-Hex-Seat")
@@ -696,28 +530,6 @@ final class HexRound(env: Env) extends LilaController(env):
   private def rematchResponse(doc: Bdoc, link: Option[Bdoc], color: String): Result =
     val computerRematch = if zeroLevel(doc).isDefined then link.flatMap(rematchLink(_, color)) else None
     computerRematch.fold[Result](NoContent)(data => noStore(Ok(data)))
-
-  private case class Clock(initial: Long, white: Long, black: Long, increment: Long, started: Option[Long]):
-    def remaining(color: String, turn: String, now: Long): Long =
-      val base = if color == "white" then white else black
-      val elapsed = if color == turn then started.fold(0L)(at => math.max(0L, now - at)) else 0L
-      math.max(0L, base - elapsed)
-
-    def freeze(turn: String, now: Long) =
-      copy(white = remaining("white", turn, now), black = remaining("black", turn, now), started = None)
-
-    def afterMove(turn: String, now: Long) =
-      val frozen = freeze(turn, now)
-      if turn == "white" then frozen.copy(white = frozen.white + increment, started = Some(now))
-      else frozen.copy(black = frozen.black + increment, started = Some(now))
-
-    def reset =
-      val base = if initial == 0 then increment else initial
-      copy(white = base, black = base, started = None)
-
-    def document =
-      val base = bdoc("initial" -> initial, "white" -> white, "black" -> black, "increment" -> increment)
-      started.fold(base)(at => base ++ bdoc("started" -> at))
 
   private def moveHistory(doc: Bdoc): List[String] = doc.getAsOpt[List[String]]("moves").getOrElse(Nil)
 

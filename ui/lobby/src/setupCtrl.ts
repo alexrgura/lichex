@@ -229,7 +229,7 @@ export default class SetupController {
   hexAllowed = (): boolean =>
     !!this.root.opts.hexEnabled &&
     !this.forced?.variant &&
-    ((this.gameType === 'hook' && !!this.root.hexLobby) ||
+    (this.gameType === 'hook' ||
       (this.gameType === 'friend' && !this.friendUser) ||
       (this.gameType === 'ai' && this.hexZeroLevels().length > 0));
 
@@ -290,7 +290,7 @@ export default class SetupController {
 
   propsToFormData = (color: ColorChoice) =>
     xhr.form({
-      variant: variants.findIndex(v => v === this.variant()) + 1,
+      variant: this.variant() === 'glinski' ? 1 : variants.findIndex(v => v === this.variant()) + 1,
       fen: this.variant() === 'fromPosition' ? this.fen() : undefined,
       timeMode: timeModes.findIndex(tm => tm === this.timeControl.mode()),
       time: this.timeControl.time().toString(),
@@ -334,17 +334,13 @@ export default class SetupController {
 
   submit = async () => {
     const color = this.color();
-    if (this.variant() === 'glinski') {
-      if (!this.hexAllowed() || !this.valid() || this.loading) return;
+    const glinski = this.variant() === 'glinski';
+    if (glinski && !this.hexAllowed()) return;
+    if (glinski && this.gameType !== 'hook') {
+      if (!this.valid() || this.loading) return;
       this.loading = true;
       this.dialog?.redraw();
       try {
-        if (this.gameType === 'hook') {
-          await this.root.hexLobby?.create(this.timeControl.time(), this.timeControl.increment());
-          this.loading = false;
-          this.dialog?.close();
-          return;
-        }
         const timed = this.timeControl.isRealTime();
         await createHexChallenge(
           timed ? this.timeControl.time() : 0,
@@ -372,7 +368,10 @@ export default class SetupController {
 
     let urlPath = `/setup/${this.gameType}`;
     if (this.gameType === 'hook') urlPath += `/${site.sri}`;
-    const urlParams = { user: this.friendUser || undefined };
+    const urlParams = {
+      user: this.friendUser || undefined,
+      variant: glinski ? 'glinski' : undefined,
+    };
     let response;
     try {
       response = await xhr.textRaw(xhr.url(urlPath, urlParams), {

@@ -93,6 +93,11 @@ final class LobbySocket(
         send.exec(P.Out.tellSri(hook.sri, gameStartRedirect(game.pov(creatorColor))))
         send.exec(P.Out.tellSri(sri, gameStartRedirect(game.pov(!creatorColor))))
 
+      case JoinGlinskiHook(sri, hook, urls, creatorColor) =>
+        lila.mon.lobby.hook.join.increment()
+        send.exec(P.Out.tellSri(hook.sri, makeMessage("redirect", urls(creatorColor))))
+        send.exec(P.Out.tellSri(sri, makeMessage("redirect", urls(!creatorColor))))
+
       case JoinSeek(userId, seek, game, creatorColor) =>
         lila.mon.lobby.seek.join.increment()
         send.exec(Out.tellLobbyUsers(List(seek.user.id), gameStartRedirect(game.pov(creatorColor))))
