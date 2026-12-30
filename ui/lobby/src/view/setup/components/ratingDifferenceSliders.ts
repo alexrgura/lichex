@@ -1,6 +1,7 @@
 import { hl } from 'lib/view';
 
 import type LobbyController from '@/ctrl';
+import { lobbyRatingWidth } from '@/setupCtrl';
 
 export const ratingDifferenceSliders = ({ setupCtrl, me, data }: LobbyController) => {
   const myRating = setupCtrl.myRating();
@@ -18,8 +19,8 @@ export const ratingDifferenceSliders = ({ setupCtrl, me, data }: LobbyController
           type === 'min'
             ? i18n.site.minRatingX(myRating + setupCtrl.ratingMin())
             : i18n.site.maxRatingX(myRating + setupCtrl.ratingMax()),
-        min: isMin ? '-500' : '0',
-        max: isMin ? '0' : '500',
+        min: isMin ? -lobbyRatingWidth : 0,
+        max: isMin ? 0 : lobbyRatingWidth,
         step: '50',
         disabled: isProvisional,
       },

@@ -14,6 +14,8 @@ import type LobbyController from './ctrl';
 import type { ForceSetupOptions, GameMode, GameType, SetupStore, SetupVariant } from './interfaces';
 import setupModal from './view/setup/modal';
 
+export const lobbyRatingWidth = 1000;
+
 const getPerf = (variant: SetupVariant, tc: TimeControl): Perf =>
   variant === 'standard' || variant === 'fromPosition' || variant === 'glinski' ? tc.speed() : variant;
 
@@ -50,20 +52,28 @@ export default class SetupController {
     };
   }
 
-  makeSetupStore = (gameType: GameType) =>
-    storedJsonProp<SetupStore>(`lobby.setup.${this.root.me?.username || 'anon'}.${gameType}`, () => ({
-      variant: 'standard',
-      fen: '',
-      timeMode: gameType === 'hook' ? 'realTime' : 'unlimited',
-      time: 5,
-      increment: 3,
-      days: 2,
-      gameMode: gameType === 'ai' || !this.root.me ? 'casual' : 'rated',
-      color: 'random',
-      ratingMin: -500,
-      ratingMax: 500,
-      aiLevel: 1,
-    }));
+  makeSetupStore = (gameType: GameType) => {
+    const store = storedJsonProp<SetupStore>(
+      `lobby.setup.${this.root.me?.username || 'anon'}.${gameType}`,
+      () => ({
+        variant: 'standard',
+        fen: '',
+        timeMode: gameType === 'hook' ? 'realTime' : 'unlimited',
+        time: 5,
+        increment: 3,
+        days: 2,
+        gameMode: gameType === 'ai' || !this.root.me ? 'casual' : 'rated',
+        color: 'random',
+        ratingMin: -lobbyRatingWidth,
+        ratingMax: lobbyRatingWidth,
+        aiLevel: 1,
+      }),
+    );
+    const setup = store();
+    if (gameType === 'hook' && setup.ratingMin === -500 && setup.ratingMax === 500)
+      store({ ...setup, ratingMin: -lobbyRatingWidth, ratingMax: lobbyRatingWidth });
+    return store;
+  };
 
   private readonly loadPropsFromStore = (forceOptions?: ForceSetupOptions) => {
     const storeProps = this.store[this.gameType!]();
@@ -165,8 +175,8 @@ export default class SetupController {
     // Handle rating update here
     this.enforcePropRules();
     if (this.isProvisional()) {
-      this.ratingMin(-500);
-      this.ratingMax(500);
+      this.ratingMin(-lobbyRatingWidth);
+      this.ratingMax(lobbyRatingWidth);
       this.savePropsToStoreExceptRating();
     } else {
       if (this.gameType) {
@@ -276,7 +286,9 @@ export default class SetupController {
 
   ratingRange = (): string => {
     const rating = this.myRating();
-    return rating ? `${Math.max(100, rating + this.ratingMin())}-${rating + this.ratingMax()}` : '';
+    return rating
+      ? `${Math.max(400, rating + this.ratingMin())}-${Math.min(2900, rating + this.ratingMax())}`
+      : '';
   };
 
   propsToFormData = (color: ColorChoice) =>
