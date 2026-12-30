@@ -21,7 +21,7 @@ const mapView = (ctrl: LearnCtrl) =>
     h('div.learn__main.learn-stages', [
       ...categs.map(categ =>
         h('div.categ', [
-          h('h2', ctrl.sideCtrl.categoryName(categ.key, categ.name)),
+          h('h2', ctrl.sideCtrl.categoryName(categ.name, categ.stages)),
           h(
             'div.categ_stages',
             categ.stages.map(stage => {
@@ -30,7 +30,7 @@ const mapView = (ctrl: LearnCtrl) =>
               const complete = ctrl.isStageIdComplete(stage.id);
               const prevComplete = ctrl.isStageIdComplete(stage.id - 1);
               const status: Status = complete ? 'done' : prevComplete || scores.length ? 'ongoing' : 'future';
-              const title = stage.title;
+              const title = ctrl.sideCtrl.stageTitle(stage);
               return h(`a.stage.${status}`, { attrs: { href: ctrl.sideCtrl.stageLink(stage) } }, [
                 status !== 'future' ? ribbon(ctrl, stage, status, scores) : undefined,
                 h('img', { attrs: { src: stage.image } }),

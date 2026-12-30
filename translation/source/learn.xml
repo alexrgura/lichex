@@ -259,4 +259,20 @@ in two moves!</string>
   <string name="glinskiRecapture">Black just captured your piece. Recapture on %s.</string>
   <string name="glinskiBlockCheck">Get out of check by moving a piece between the attacker and your king.</string>
   <string name="glinskiTryAgain">That move does not meet the goal. Try again.</string>
+  <string name="glinskiLessonIntro">Lesson introduction</string>
+  <string name="glinskiSetupIntro">Gliński chess starts with nine pawns and three bishops for each side. The bishops share the central file and each travels on a different colour. The queen and king start on either side of that file.</string>
+  <string name="glinskiFindKing">Select the white king on its starting hex.</string>
+  <string name="glinskiFindQueen">Select the white queen on its starting hex.</string>
+  <string name="glinskiFindBishop">Select any white bishop on the central file.</string>
+  <string name="glinskiFindPawn">Select the white pawn at the point of the pawn formation on the central file.</string>
+  <string name="glinskiKingSafety">King safety</string>
+  <string name="glinskiKingSafetyIntro">Gliński chess has no castling. Your king moves one step at a time. Use friendly pawns as cover against long-range pieces, and avoid moving into check.</string>
+  <string name="glinskiShelterGoal">Move the white king one step directly behind the highlighted pawn on %s, on the same file.</string>
+  <string name="glinskiEnPassantIntro">When a pawn advances two hexes, an opposing pawn can capture it on the hex it passed through, if it could have captured it there. The capture is available only on the very next move.</string>
+  <string name="glinskiStalemateIntro">Stalemate occurs when the player to move has no legal move and is not in check. In Gliński chess, the player who delivers stalemate earns three quarters of a point. The stalemated player earns one quarter.</string>
+  <string name="glinskiPieceValueIntro">Measure material in pawns. Compare what you capture with what you might lose if your opponent takes back. The king has no trade value.</string>
+  <string name="glinskiValueInPawns">Value in pawns</string>
+  <string name="glinskiBestCapture">Choose the capture that gains the most material. Account for an immediate recapture.</string>
+  <string name="glinskiCheckInTwoIntro">Plan two moves ahead. Make a quiet move that lets you give check on your next turn, whichever legal reply Black chooses.</string>
+  <string name="glinskiCheckInTwoGoal">Make a move that sets up check on your next turn. Give Black a turn to respond first.</string>
 </resources>

@@ -18,8 +18,8 @@ object hexLearn:
       }(identity)
       img(src := assetPath(s"images/learn/$path.svg"), alt := "")
     def category(title: I18nKey, lessons: List[HexLearn.Lesson]) =
-      div(cls := "categ active")(
-        h2(title()),
+      details(cls := "categ active", lessons.contains(lesson).option(attr("open").empty))(
+        summary(title()),
         div(cls := "categ_stages"):
           lessons.map { l =>
             a(
@@ -49,7 +49,9 @@ object hexLearn:
                 div(cls := "stages")(
                   a(cls := "back", href := routes.Learn.index)(trl.backToMenu()),
                   category(trl.chessPieces, HexLearn.pieceLessons),
-                  category(trl.fundamentals, HexLearn.fundamentalLessons)
+                  category(trl.fundamentals, HexLearn.fundamentalLessons),
+                  category(trl.intermediate, HexLearn.intermediateLessons),
+                  category(trl.advanced, HexLearn.advancedLessons)
                 )
               )
             ),
@@ -67,6 +69,9 @@ object hexLearn:
                   )
                 ),
                 div(cls := "hex-learn__controls")(
+                  button(id := "hex-learn-show-intro", tpe := "button", cls := "button button-metal")(
+                    trl.glinskiLessonIntro()
+                  ),
                   button(id := "hex-learn-retry", tpe := "button", cls := "button button-metal")(trl.retry()),
                   a(id := "hex-learn-next", cls := "button", href := next, attr("hidden") := "")(
                     if level < lesson.exercises.size || nextLesson.isDefined then trl.next()
@@ -95,6 +100,26 @@ object hexLearn:
                   }
                 )
               )
+            )
+          ),
+          dialog(
+            id := "hex-learn-intro",
+            cls := "learn__screen",
+            aria("labelledby") := "hex-learn-intro-title"
+          )(
+            h1(id := "hex-learn-intro-title")(lesson.name()),
+            div(cls := "round-svg")(lessonIcon(lesson)),
+            p(lesson.rule()),
+            (lesson.slug == "value").option:
+              table(cls := "hex-learn__values")(
+                caption(trl.glinskiValueInPawns()),
+                tbody(HexLearn.pieceValues.map { (name, value) =>
+                  tr(th(attr("scope") := "row")(name()), td(value))
+                })
+              )
+            ,
+            form(method := "dialog", cls := "buttons")(
+              button(tpe := "submit", cls := "button")(trl.letsGo())
             )
           )
         )

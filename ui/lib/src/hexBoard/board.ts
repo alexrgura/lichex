@@ -20,6 +20,7 @@ export interface BoardOptions {
   cellLabel?: (key: CellKey) => string;
   coordinates?: CoordinateMode;
   onMove: (move: Move) => void;
+  onSelect?: (key: CellKey) => void;
 }
 
 const radius = 5;
@@ -179,6 +180,7 @@ export function mountHexBoard(host: HTMLElement, initial: Position, options: Boa
   }
 
   function activate(key: CellKey) {
+    if (options.onSelect) return options.onSelect(key);
     if (selected && position.destinations.get(selected)?.has(key)) {
       const from = selected;
       selected = undefined;

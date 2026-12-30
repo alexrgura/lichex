@@ -33,7 +33,7 @@ function renderMap(ctrl: LearnCtrl): VNode[] {
     hl('h1', `${i18n.learn.learnChess} ${i18n.learn.byPlaying}`),
     ...categs.map(categ =>
       hl('section', [
-        hl('h2', ctrl.sideCtrl.categoryName(categ.key, categ.name)),
+        hl('h2', ctrl.sideCtrl.categoryName(categ.name, categ.stages)),
         hl(
           'ul',
           categ.stages.map(stage => {
@@ -43,7 +43,7 @@ function renderMap(ctrl: LearnCtrl): VNode[] {
               hl(
                 'a',
                 { attrs: { href: ctrl.sideCtrl.stageLink(stage) } },
-                `${stage.title} — ${ctrl.sideCtrl.glinskiLesson(stage)?.rule ?? stage.subtitle}`,
+                `${ctrl.sideCtrl.stageTitle(stage)} — ${ctrl.sideCtrl.glinskiLesson(stage)?.rule ?? stage.subtitle}`,
               ),
               ` (${status})`,
             ]);
@@ -81,7 +81,7 @@ function renderStage(ctx: LearnNvuiContext): VNode[] {
         key: `${stage.id}-${levelCtrl.blueprint.id}`,
         hook: onInsert(() => setTimeout(() => notify.set(levelCtrl.blueprint.goal), 100)),
       },
-      `${stage.title} — ${stage.subtitle}`,
+      `${ctrl.sideCtrl.stageTitle(stage)} — ${stage.subtitle}`,
     ),
     hl('h2', 'Goal'),
     hl(

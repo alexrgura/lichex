@@ -34,7 +34,13 @@ object StageProgress:
     "combat",
     "check1",
     "outOfCheck",
-    "checkmate1"
+    "checkmate1",
+    "setup",
+    "castling",
+    "enpassant",
+    "stalemate",
+    "value",
+    "check2"
   ).map("glinski-" + _)
 
   val allStageNames = glinskiStages ++ Set(

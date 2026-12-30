@@ -11,6 +11,7 @@ interface LessonPosition extends RoundPosition {
 interface Answer {
   move: Move & { promotion?: Role };
   position: LessonPosition;
+  followUp?: Step;
 }
 
 interface Step {
@@ -21,6 +22,7 @@ interface Step {
   goal: string;
   retry: string;
   reply: boolean;
+  find?: CellKey[];
 }
 
 interface LessonOptions {
@@ -37,7 +39,11 @@ export function initModule({ exercise, key, level, progress }: LessonOptions): v
   const next = document.querySelector<HTMLElement>('#hex-learn-next')!;
   const promotion = document.querySelector<HTMLElement>('#hex-learn-promotion')!;
   const retry = document.querySelector<HTMLButtonElement>('#hex-learn-retry')!;
+  const intro = document.querySelector<HTMLDialogElement>('#hex-learn-intro')!;
+  const showIntro = document.querySelector<HTMLButtonElement>('#hex-learn-show-intro')!;
   const results = storage(progress);
+  let steps = exercise.steps;
+  let completed = false;
   let stepIndex = 0;
   let replyTimer: number | undefined;
   let promotionAnswers: Answer[] = [];
@@ -48,7 +54,7 @@ export function initModule({ exercise, key, level, progress }: LessonOptions): v
   });
 
   const display = () => {
-    const step = exercise.steps[stepIndex];
+    const step = steps[stepIndex];
     return {
       ...boardPosition(step.position, step.destinations),
       check: step.position.check,
@@ -61,10 +67,20 @@ export function initModule({ exercise, key, level, progress }: LessonOptions): v
     coordinates: boardCoordinates(),
     pieceUrl: hexPieceUrl,
     onMove,
+    onSelect:
+      steps[0].find &&
+      (square => {
+        const step = steps[stepIndex];
+        if (!step.find || completed) return;
+        if (step.find.includes(square)) void complete(step.position, square);
+        else status.textContent = step.retry;
+      }),
   });
+  showIntro.addEventListener('click', () => intro.showModal());
+  if (level === 1 && !results.data.stages[key]?.scores.some(score => score > 0)) intro.showModal();
 
   function onMove(move: Move): void {
-    const step = exercise.steps[stepIndex];
+    const step = steps[stepIndex];
     const answers = step.answers.filter(
       answer => answer.move.from === move.from && answer.move.to === move.to,
     );
@@ -86,13 +102,16 @@ export function initModule({ exercise, key, level, progress }: LessonOptions): v
   }
 
   function advance(answer: Answer): void {
-    const step = exercise.steps[stepIndex];
-    if (stepIndex + 1 === exercise.steps.length) {
+    const step = steps[stepIndex];
+    if (answer.followUp) {
+      steps = [answer.followUp];
+      stepIndex = 0;
+    } else if (stepIndex + 1 < steps.length) stepIndex++;
+    else {
       void complete(answer.position);
       return;
     }
-    stepIndex++;
-    if (step.reply) {
+    if (step.reply || answer.followUp) {
       board.setPosition(positionView(answer.position));
       status.textContent = '';
       replyTimer = window.setTimeout(showStep, 450);
@@ -101,15 +120,16 @@ export function initModule({ exercise, key, level, progress }: LessonOptions): v
 
   function showStep(): void {
     board.setPosition(display());
-    goal.textContent = exercise.steps[stepIndex].goal;
+    goal.textContent = steps[stepIndex].goal;
     status.textContent = '';
     promotion.hidden = true;
     promotionAnswers = [];
     next.hidden = true;
   }
 
-  async function complete(position: LessonPosition): Promise<void> {
-    board.setPosition(positionView(position));
+  async function complete(position: LessonPosition, target?: CellKey): Promise<void> {
+    completed = true;
+    board.setPosition({ ...positionView(position), target });
     promotion.hidden = true;
     status.textContent = i18n.learn.greatJob;
     retry.disabled = true;
@@ -133,7 +153,9 @@ export function initModule({ exercise, key, level, progress }: LessonOptions): v
   });
   retry.addEventListener('click', () => {
     window.clearTimeout(replyTimer);
+    steps = exercise.steps;
     stepIndex = 0;
+    completed = false;
     showStep();
   });
 }

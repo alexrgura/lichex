@@ -25,10 +25,10 @@ export class SideCtrl {
   getCategIdFromStageId = () => stageIdToCategId(this.activeStageId());
   updateCategId = () => this.categId(this.getCategIdFromStageId() || this.categId());
 
-  categoryName = (key: string, name: string): string =>
-    (key === 'chess-pieces' || key === 'fundamentals') && this.opts.glinskiLessons
-      ? `${name} · ${i18n.variant.glinski}`
-      : name;
+  categoryName = (name: string, stages: Stage[]): string =>
+    stages.every(stage => this.glinskiLesson(stage)) ? `${name} · ${i18n.variant.glinski}` : name;
+
+  stageTitle = (stage: Stage): string => this.glinskiLesson(stage)?.title ?? stage.title;
 
   glinskiLesson = (stage: Stage) => this.opts.glinskiLessons?.[stage.key];
 

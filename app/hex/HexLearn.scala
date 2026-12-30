@@ -8,8 +8,12 @@ object HexLearn:
   import Glinski.{ Cell, Move, Piece, Position, given }
   import I18nKey.learn as t
 
-  final case class Answer(move: Move, position: Position):
-    def json = Json.obj("move" -> move, "position" -> boardJson(position))
+  final case class Answer(move: Move, position: Position, followUp: Option[Step] = None):
+    def json(using Translate): JsObject = Json.obj(
+      "move" -> move,
+      "position" -> boardJson(position),
+      "followUp" -> followUp.map(_.json)
+    )
 
   final case class Step(
       position: Position,
@@ -19,11 +23,12 @@ object HexLearn:
       square: Option[String] = None,
       hint: Option[String] = None,
       reply: Boolean = false,
-      source: Option[String] = None
+      source: Option[String] = None,
+      find: List[String] = Nil
   ):
     private def args = square.toList ++ source
     def goalText(using Translate) = goal.txt(args*)
-    def json(using Translate) = Json.obj(
+    def json(using Translate): JsObject = Json.obj(
       "position" -> boardJson(position),
       "destinations" -> destinations,
       "answers" -> answers.map(_.json),
@@ -31,7 +36,8 @@ object HexLearn:
       "goal" -> goalText,
       "retry" -> (if hint.isDefined && goal == t.glinskiMoveTo then t.glinskiTryTarget.txt(square.toList*)
                   else t.glinskiTryAgain.txt()),
-      "reply" -> reply
+      "reply" -> reply,
+      "find" -> Option.when(find.nonEmpty)(find)
     )
 
   final case class Exercise(steps: List[Step]):
@@ -187,8 +193,13 @@ object HexLearn:
       accepts: (Move, Position) => Boolean
   ): Step =
     val destinations = Glinski.destinations(position)
-    val answers = for
-      (from, targets) <- destinations.toList.sortBy(_._1)
+    val answers = legalAnswers(position, destinations).filter(a => accepts(a.move, a.position)).toList
+    require(answers.nonEmpty, s"No solution for Gliński lesson goal $goal in $position")
+    Step(position, destinations, answers, goal, square, square.map(cell(_).key))
+
+  private def legalAnswers(position: Position, destinations: Map[String, List[String]]): Iterator[Answer] =
+    for
+      (from, targets) <- destinations.toList.sortBy(_._1).iterator
       to <- targets
       promotions =
         if position.pieces(from).role == "pawn" && Cell.parse(to).exists(Glinski.promotes(_, position.turn))
@@ -196,11 +207,7 @@ object HexLearn:
         else List(None)
       promotion <- promotions
       move = Move(from, to, promotion)
-      after = play(position, move)
-      if accepts(move, after)
-    yield Answer(move, after)
-    require(answers.nonEmpty, s"No solution for Gliński lesson goal $goal in $position")
-    Step(position, destinations, answers, goal, square, square.map(cell(_).key))
+    yield Answer(move, play(position, move))
 
   private def task(position: Position, goal: I18nKey, square: Option[String] = None)(
       accepts: (Move, Position) => Boolean
@@ -344,11 +351,165 @@ object HexLearn:
     )
   )
 
-  val lessons = pieceLessons ::: fundamentalLessons
+  private def findStartingPiece(goal: I18nKey, squares: List[String], role: String) =
+    val keys = squares.map(cell(_).key)
+    require(keys.forall(Glinski.initial.pieces.get(_).contains(Piece(white, role))))
+    Exercise(List(Step(Glinski.initial, Map.empty, Nil, goal, find = keys)))
+
+  private def behindPawn(position: Position, pawnSquare: String) =
+    val pawn = cell(pawnSquare)
+    require(position.pieces.get(pawn.key).contains(Piece(white, "pawn")))
+    task(position, t.glinskiShelterGoal, Some(pawnSquare)): (move, _) =>
+      position.pieces(move.from).role == "king" && move.to == (pawn + Cell(-1, 0)).key
+
+  private def enPassant(position: Position, blackFrom: String, blackTo: String) =
+    val pushed = play(position.copy(turn = black), Move(cell(blackFrom).key, cell(blackTo).key, None))
+    val target = pushed.enPassant.getOrElse(sys.error(s"Expected double pawn move: $blackFrom to $blackTo"))
+    task(pushed, t.blackJustMovedThePawnByTwoSquares): (move, after) =>
+      move.to == target.to && !after.pieces.contains(target.pawn)
+
+  private def stalemate(position: Position) =
+    task(position, t.stalemateGoal): (_, after) =>
+      !Glinski.inCheck(after, black) && Glinski.destinations(after).isEmpty
+
+  val intermediateLessons: List[Lesson] = List(
+    Lesson(
+      "setup",
+      t.boardSetup,
+      t.glinskiSetupIntro,
+      List(
+        findStartingPiece(t.glinskiFindKing, List("g1"), "king"),
+        findStartingPiece(t.glinskiFindQueen, List("e1"), "queen"),
+        findStartingPiece(t.glinskiFindBishop, List("f1", "f2", "f3"), "bishop"),
+        findStartingPiece(t.glinskiFindPawn, List("f5"), "pawn")
+      ),
+      Some("rally-the-troops")
+    ),
+    Lesson(
+      "castling",
+      t.glinskiKingSafety,
+      t.glinskiKingSafetyIntro,
+      List(
+        behindPawn(setup(List("pawn" -> "g5"), List("rook" -> "g9"), "f4", "a6"), "g5"),
+        behindPawn(setup(List("pawn" -> "e5"), List("rook" -> "f9"), "f4", "a6", checked = true), "e5"),
+        behindPawn(setup(List("pawn" -> "g5"), List("bishop" -> "c7"), "f4", "a6", checked = true), "g5")
+      ),
+      Some("castle")
+    ),
+    Lesson(
+      "enpassant",
+      t.enPassant,
+      t.glinskiEnPassantIntro,
+      List(
+        enPassant(setup(List("pawn" -> "f6"), List("pawn" -> "g7")), "g7", "g5"),
+        enPassant(setup(List("pawn" -> "f6"), List("pawn" -> "e7")), "e7", "e5"),
+        enPassant(setup(List("pawn" -> "e5", "pawn" -> "g5"), List("pawn" -> "f7")), "f7", "f5")
+      ),
+      Some("spinning-blades")
+    ),
+    Lesson(
+      "stalemate",
+      t.stalemate,
+      t.glinskiStalemateIntro,
+      List(
+        stalemate(setup(List("queen" -> "b3"), Nil, "i5", "l6")),
+        stalemate(setup(List("queen" -> "a2"), Nil, "i8", "f11")),
+        stalemate(setup(List("queen" -> "k4"), Nil, "d9", "a6"))
+      ),
+      Some("scales")
+    )
+  )
+
+  private val material = List(
+    ("pawn", t.thePawn, 1),
+    ("bishop", t.theBishop, 1),
+    ("knight", t.theKnight, 4),
+    ("rook", t.theRook, 5),
+    ("queen", t.theQueen, 9)
+  )
+  val pieceValues = material.map((_, label, value) => label -> value)
+  private val roleValues = material.map((role, _, value) => role -> value).toMap
+
+  private def bestCapture(position: Position) =
+    val destinations = Glinski.destinations(position)
+    val captures = legalAnswers(position, destinations).flatMap: answer =>
+      val move = answer.move
+      position.pieces
+        .get(move.to)
+        .map: captured =>
+          val lost = if canCapture(answer.position, move.to) then roleValues(position.pieces(move.from).role)
+          else 0
+          answer -> (roleValues(captured.role) - lost)
+    val scored = captures.toList
+    val best = scored.map(_._2).max
+    require(best > 0 && scored.sizeCompare(1) > 0, s"Expected a choice of material gains: $position")
+    Exercise(
+      List(
+        Step(
+          position,
+          destinations,
+          scored.collect {
+            case (answer, gain) if gain == best => answer
+          },
+          t.glinskiBestCapture
+        )
+      )
+    )
+
+  private def checkInTwo(position: Position) =
+    val destinations = Glinski.destinations(position)
+    val solutions = legalAnswers(position, destinations)
+      .filterNot(a => Glinski.inCheck(a.position, black))
+      .flatMap: first =>
+        val replies = legalAnswers(first.position, Glinski.destinations(first.position)).map: reply =>
+          val next = Glinski.destinations(reply.position)
+          val checks =
+            legalAnswers(reply.position, next).filter(a => Glinski.inCheck(a.position, black)).toList
+          Step(reply.position, next, checks, t.checkInOneGoal)
+        val continuations = replies.toList
+        Option.when(continuations.nonEmpty && continuations.forall(_.answers.nonEmpty)):
+          first.copy(followUp = Some(continuations.minBy(_.answers.size)))
+    val answers = solutions.toList
+    require(answers.nonEmpty, s"No two-move check in $position")
+    Exercise(List(Step(position, destinations, answers, t.glinskiCheckInTwoGoal)))
+
+  val advancedLessons: List[Lesson] = List(
+    Lesson(
+      "value",
+      t.pieceValue,
+      t.glinskiPieceValueIntro,
+      List(
+        bestCapture(setup(List("rook" -> "f6"), List("knight" -> "f9", "rook" -> "h4"))),
+        bestCapture(setup(List("rook" -> "f6"), List("knight" -> "f9", "bishop" -> "h4"))),
+        bestCapture(setup(List("bishop" -> "f6"), List("bishop" -> "h8", "pawn" -> "d5"))),
+        bestCapture(setup(List("rook" -> "f6"), List("queen" -> "f9", "rook" -> "h4", "rook" -> "f10"))),
+        bestCapture(setup(List("queen" -> "f6"), List("knight" -> "h8", "bishop" -> "f9", "pawn" -> "d5")))
+      ),
+      Some("sprint")
+    ),
+    Lesson(
+      "check2",
+      t.checkInTwo,
+      t.glinskiCheckInTwoIntro,
+      List(
+        checkInTwo(setup(List("rook" -> "e5"), Nil, blackKing = "f11")),
+        checkInTwo(setup(List("queen" -> "b3"), Nil, "i5", "l6")),
+        checkInTwo(setup(List("rook" -> "f4", "bishop" -> "f6"), Nil, blackKing = "f10"))
+      ),
+      Some("crossed-swords")
+    )
+  )
+
+  val lessons = pieceLessons ::: fundamentalLessons ::: intermediateLessons ::: advancedLessons
 
   def summary(using Translate): JsObject =
     JsObject(
       lessons.map(l =>
-        l.slug -> Json.obj("key" -> l.key, "count" -> l.exercises.size, "rule" -> l.rule.txt())
+        l.slug -> Json.obj(
+          "key" -> l.key,
+          "count" -> l.exercises.size,
+          "title" -> l.name.txt(),
+          "rule" -> l.rule.txt()
+        )
       )
     )

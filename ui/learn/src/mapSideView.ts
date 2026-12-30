@@ -34,7 +34,7 @@ function renderInStage(ctrl: SideCtrl) {
                 },
               },
             },
-            [ctrl.categoryName(categ.key, categ.name), icon(licon.GreaterThan)('.chevron')],
+            [ctrl.categoryName(categ.name, categ.stages), icon(licon.GreaterThan)('.chevron')],
           ),
           div(
             '.categ_stages',
@@ -59,7 +59,7 @@ function renderInStage(ctrl: SideCtrl) {
                   : null;
               return a(ctrl.stageLink(s))(`.${classes.join('.')}`, [
                 img(s.image, 'Stage icon')(),
-                span(s.title),
+                span(ctrl.stageTitle(s)),
                 summary,
               ]);
             }),

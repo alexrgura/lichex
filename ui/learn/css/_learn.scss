@@ -24,3 +24,59 @@
     display: none;
   }
 }
+
+.learn--hex .learn__side-map summary {
+  @extend %metal-bg;
+
+  border-top: $border;
+  cursor: pointer;
+  font-size: 1.2em;
+  line-height: 3em;
+  padding-inline: 12px;
+}
+
+#hex-learn-intro {
+  color: $c-font;
+  border: 0;
+  max-width: calc(100% - 2rem);
+  max-height: calc(100% - 2rem);
+
+  &::backdrop {
+    background: rgb(0 0 0 / 0.65);
+  }
+
+  .round-svg {
+    width: 140px;
+    height: 140px;
+
+    img {
+      width: 100px;
+      height: 100px;
+    }
+  }
+
+  .hex-learn__values {
+    margin: 0 auto 1rem;
+    width: 70%;
+
+    caption {
+      font-weight: bold;
+      margin-bottom: 0.5rem;
+    }
+
+    th,
+    td {
+      padding: 0.25rem 0.5rem;
+      border-bottom: $border;
+    }
+
+    th {
+      text-align: start;
+      font-weight: normal;
+    }
+
+    td {
+      text-align: end;
+    }
+  }
+}

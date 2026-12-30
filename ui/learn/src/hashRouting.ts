@@ -30,6 +30,7 @@ export const extractHashParameters = (): {
 export interface GlinskiLesson {
   key: string;
   count: number;
+  title: string;
   rule: string;
 }
 
