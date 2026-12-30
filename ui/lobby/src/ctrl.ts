@@ -263,9 +263,7 @@ export default class LobbyController {
     this.leavePool();
     this.setTab('real_time');
     try {
-      this.onHookCreate(
-        await xhr.quickPairingOffer(pool, !!this.me && pool.id.startsWith(glinskiPoolPrefix), options),
-      );
+      this.onHookCreate(await xhr.quickPairingOffer(pool, !!this.me, options));
     } catch {
       await alert('Could not create the lobby game. Please try again.');
     } finally {

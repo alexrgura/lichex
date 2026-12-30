@@ -24,7 +24,7 @@ def home(homepage: Homepage)(using ctx: Context) =
             "hexEnabled" -> hexEnabled,
             "hexZeroLevels" -> (if zeroPlayable then ZeroEngine.levels else Vector.empty[Int])
           )
-          .add("pools", (hexEnabled && ctx.isAuth).option(lila.pool.PoolList.glinskiJson(using translator)))
+          .add("pools", hexEnabled.option(lila.pool.PoolList.glinskiJson(using translator)))
           .add("hasUnreadLichessMessage", hasUnreadLichessMessage)
           .add("playban", playban.map(lila.playban.TempBan.lobbyJson))
       )

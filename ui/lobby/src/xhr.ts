@@ -2,7 +2,14 @@ import debounce from 'debounce-promise';
 
 import { json as xhrJson, form, url } from 'lib/xhr';
 
-import type { Hook, NowPlaying, Pool, PoolMember, Seek } from './interfaces';
+import {
+  glinskiPoolPrefix,
+  type Hook,
+  type NowPlaying,
+  type Pool,
+  type PoolMember,
+  type Seek,
+} from './interfaces';
 
 export const seeks: () => Promise<Seek[]> = debounce(() => xhrJson('/lobby/seeks'), 3000, { leading: true });
 
@@ -15,14 +22,16 @@ export const nowPlaying = () => xhrJson<NowPlayingRes>('/account/now-playing');
 
 export const quickPairingOffer = (
   pool: Pool,
-  glinski: boolean,
+  signedIn: boolean,
   options?: Pick<PoolMember, 'range' | 'blocking'>,
-) =>
-  xhrJson<{ hook: Pick<Hook, 'id'> }>(
+) => {
+  const glinski = pool.id.startsWith(glinskiPoolPrefix);
+  const rated = glinski && signedIn;
+  return xhrJson<{ hook: Pick<Hook, 'id'> }>(
     url('/setup/hook/' + site.sri, {
       variant: glinski ? 'glinski' : undefined,
-      quickPairing: glinski ? true : undefined,
-      blocking: glinski ? options?.blocking : undefined,
+      quickPairing: rated ? true : undefined,
+      blocking: rated ? options?.blocking : undefined,
     }),
     {
       method: 'POST',
@@ -33,8 +42,9 @@ export const quickPairingOffer = (
         increment: pool.inc,
         days: 1,
         color: 'random',
-        mode: glinski ? 1 : undefined,
-        ratingRange: glinski ? options?.range : undefined,
+        mode: glinski ? (rated ? 1 : 0) : undefined,
+        ratingRange: rated ? options?.range : undefined,
       }),
     },
   );
+};

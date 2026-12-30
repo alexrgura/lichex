@@ -79,6 +79,109 @@ function svg<K extends keyof SVGElementTagNameMap>(name: K): SVGElementTagNameMa
   return document.createElementNS(svgNamespace, name);
 }
 
+const drawingColors = ['#15781b', '#882020', '#003088', '#e68f00'];
+
+type Drawing = Move & { color: string };
+type DrawingGesture = { pointer: number; from: CellKey; to?: CellKey; color: string };
+
+function mountDrawing(board: SVGSVGElement, orientation: () => Color) {
+  const layer = svg('g');
+  layer.classList.add('hex-board__drawings');
+  layer.setAttribute('aria-hidden', 'true');
+  let drawings: Drawing[] = [];
+  let gesture: DrawingGesture | undefined;
+
+  function keyAt(event: PointerEvent): CellKey | undefined {
+    const transform = board.getScreenCTM();
+    if (!transform) return;
+    const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(transform.inverse());
+    const cell = cellAt(point.x, point.y, orientation());
+    return cell && cellKey(cell);
+  }
+
+  function center(key: CellKey) {
+    const [q, r] = key.split(',').map(Number);
+    return project({ q, r }, orientation());
+  }
+
+  function shape({ from, to, color }: Drawing): SVGElement {
+    const { x, y } = center(from);
+    if (from === to) {
+      const circle = svg('circle');
+      circle.setAttribute('cx', String(x));
+      circle.setAttribute('cy', String(y));
+      circle.setAttribute('r', '21');
+      circle.setAttribute('fill', 'none');
+      circle.setAttribute('stroke', color);
+      circle.setAttribute('stroke-width', '3');
+      return circle;
+    }
+    const target = center(to);
+    const dx = target.x - x;
+    const dy = target.y - y;
+    const tip = Math.hypot(dx, dy) - 6;
+    const angle = (Math.atan2(dy, dx) * 180) / Math.PI;
+    const arrow = svg('path');
+    arrow.setAttribute('transform', `translate(${x} ${y}) rotate(${angle})`);
+    arrow.setAttribute('d', `M0 -2 H${tip - 11} V-6 L${tip} 0 L${tip - 11} 6 V2 H0 Z`);
+    arrow.setAttribute('fill', color);
+    return arrow;
+  }
+
+  function redraw() {
+    const preview = gesture?.to && shape({ from: gesture.from, to: gesture.to, color: gesture.color });
+    layer.replaceChildren(...drawings.map(shape), ...(preview ? [preview] : []));
+  }
+
+  board.addEventListener('contextmenu', event => event.preventDefault());
+  board.addEventListener('pointerdown', event => {
+    if (event.pointerType !== 'mouse' || event.button !== 2) return;
+    const from = keyAt(event);
+    if (!from) return;
+    event.preventDefault();
+    const alternate = event.altKey || event.metaKey || event.getModifierState('AltGraph');
+    const color = drawingColors[Number(event.shiftKey || event.ctrlKey) + 2 * Number(alternate)];
+    gesture = { pointer: event.pointerId, from, to: from, color };
+    board.setPointerCapture(event.pointerId);
+    redraw();
+  });
+  board.addEventListener('pointermove', event => {
+    if (gesture?.pointer !== event.pointerId) return;
+    const to = keyAt(event);
+    if (to === gesture.to) return;
+    gesture.to = to;
+    redraw();
+  });
+  board.addEventListener('pointerup', event => {
+    if (gesture?.pointer !== event.pointerId || event.button !== 2) return;
+    const to = keyAt(event);
+    if (to) {
+      const { from, color } = gesture;
+      const same = (drawing: Drawing) => drawing.from === from && drawing.to === to;
+      const previous = drawings.find(same);
+      drawings = drawings.filter(drawing => !same(drawing));
+      if (previous?.color !== color) drawings.push({ from, to, color });
+    }
+    gesture = undefined;
+    redraw();
+  });
+  board.addEventListener('lostpointercapture', event => {
+    if (gesture?.pointer !== event.pointerId) return;
+    gesture = undefined;
+    redraw();
+  });
+
+  return {
+    layer,
+    redraw,
+    clear() {
+      if (!drawings.length) return;
+      drawings = [];
+      redraw();
+    },
+  };
+}
+
 function drawCoordinates(group: SVGGElement, orientation: Color, mode: CoordinateMode): void {
   group.replaceChildren();
 
@@ -141,6 +244,7 @@ export function mountHexBoard(host: HTMLElement, initial: Position, options: Boa
 
   const board = svg('svg');
   board.classList.add('hex-board');
+  const drawing = mountDrawing(board, () => orientation);
   const coordinateMode = options.coordinates ?? 'outside';
   const gutter = coordinateMode === 'outside' ? 18 : 0;
   const viewWidth = height + gutter;
@@ -218,6 +322,7 @@ export function mountHexBoard(host: HTMLElement, initial: Position, options: Boa
       group.setAttribute('tabindex', '0');
     });
     group.addEventListener('click', () => {
+      drawing.clear();
       group.focus();
       activate(key);
     });
@@ -242,6 +347,7 @@ export function mountHexBoard(host: HTMLElement, initial: Position, options: Boa
     drawCoordinates(coordinates, orientation, coordinateMode);
     board.append(coordinates);
   }
+  board.append(drawing.layer);
   host.append(board);
   render();
 
@@ -255,6 +361,7 @@ export function mountHexBoard(host: HTMLElement, initial: Position, options: Boa
       orientation = next;
       if (coordinateMode !== 'hidden') drawCoordinates(coordinates, orientation, coordinateMode);
       render();
+      drawing.redraw();
     },
     destroy() {
       board.remove();
