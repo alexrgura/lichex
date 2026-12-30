@@ -21,6 +21,7 @@ export const quickPairingOffer = (
   xhrJson<{ hook: Pick<Hook, 'id'> }>(
     url('/setup/hook/' + site.sri, {
       variant: glinski ? 'glinski' : undefined,
+      quickPairing: glinski ? true : undefined,
       blocking: glinski ? options?.blocking : undefined,
     }),
     {

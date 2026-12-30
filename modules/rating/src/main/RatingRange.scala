@@ -18,6 +18,10 @@ object RatingRange:
 
   private val distribution = Gaussian(1500d, 350d)
 
+  def glinskiQuickPairing(rating: IntRating): hub.RatingRange =
+    val difference = 300
+    hub.RatingRange(rating.map(_ - difference).atLeast(min), rating.map(_ + difference).atMost(max))
+
   def defaultFor(rating: IntRating) =
     val (rangeMinD, rangeMaxD) = distribution.range(rating.value.toDouble, 0.2)
     val rangeMin: IntRating = IntRating(rangeMinD.toInt)

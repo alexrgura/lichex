@@ -50,3 +50,13 @@ class HookRatingRangeTest extends munit.FunSuite:
     assertEquals(offer.perfType, lila.rating.PerfType.Glinski)
     assertEquals(offer.rating, Some(rating))
     assertEquals((offer.render \ "perf").as[String], "blitz")
+
+  test("Gliński Quick Pairing includes players within 300 points in either direction"):
+    val range = lila.rating.RatingRange.glinskiQuickPairing
+    val boris = IntRating(1408)
+    val bobby = IntRating(1591)
+    assert(range(boris).contains(bobby))
+    assert(range(bobby).contains(boris))
+    assert(!range(boris).contains(IntRating(1709)))
+    assertEquals(range(IntRating(500)).min, RatingRange.min)
+    assertEquals(range(IntRating(2800)).max, RatingRange.max)

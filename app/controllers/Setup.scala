@@ -115,8 +115,13 @@ final class Setup(
                     given Perf = hexPerf.getOrElse(me.fold(lila.rating.Perf.default)(_.perfs(userConfig.perfType)))
                     blocking <- ctx.userId.so(env.relation.api.fetchBlocking)
                     excluded = (glinski && ctx.isAuth).so(get("blocking").flatMap(UserStr.read).map(_.id))
+                    quickPairing = glinski && ctx.isAuth && userConfig.rated.yes && get("quickPairing").contains("true")
+                    config =
+                      if quickPairing && userConfig.ratingRange == lila.core.rating.RatingRange.default then
+                        userConfig.copy(ratingRange = lila.rating.RatingRange.glinskiQuickPairing(summon[Perf].intRating))
+                      else userConfig
                     res <- processor.hook(
-                      userConfig.withinLimits,
+                      config.withinLimits,
                       sri,
                       req.sid,
                       lila.core.pool.Blocking(blocking ++ excluded),
