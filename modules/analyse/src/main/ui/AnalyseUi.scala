@@ -18,7 +18,7 @@ final class AnalyseUi(helpers: Helpers)(val endpoints: AnalyseEndpoints):
     val hexName = "Gliński’s Hexagonal Chess"
     lila.ui.bits.mselect(
       "analyse-variant",
-      span(cls := "text", dataIcon := variant.fold(Icon.Swords)(iconByVariant))(
+      span(cls := "text", dataIcon := variant.fold(Icon.Hexagon)(iconByVariant))(
         variant.fold[Frag](hexName)(_.variantTrans())
       ),
       Variant.list.all.filter(FromPosition != _).map { v =>
@@ -28,7 +28,7 @@ final class AnalyseUi(helpers: Helpers)(val endpoints: AnalyseEndpoints):
           href := routes.UserAnalysis.parseArg(v.key.value)
         )(v.variantTrans())
       } ++ includeHex.option:
-        a(dataIcon := Icon.Swords, cls := variant.isEmpty.option("current"), href := "/hex/analysis")(hexName)
+        a(dataIcon := Icon.Hexagon, cls := variant.isEmpty.option("current"), href := "/hex/analysis")(hexName)
     )
 
   def userAnalysis(
