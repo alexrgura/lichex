@@ -34,6 +34,7 @@ case class UserInfo(
 ):
   export trophies.ranks
   export nbs.crosstable
+  def nbGames = user.count.game + nbs.hex.total
 
 object UserInfo:
 
@@ -78,9 +79,12 @@ object UserInfo:
       crosstable: Option[Crosstable.WithMatchup],
       playing: Int,
       imported: Int,
-      bookmark: Int
+      bookmark: Int,
+      hex: ProfileGameHistory.Counts = ProfileGameHistory.Counts.empty
   ):
-    def withMe: Option[Int] = crosstable.map(_.crosstable.nbGames)
+    def withMe: Option[Int] =
+      val count = crosstable.fold(0)(_.crosstable.nbGames) + hex(lila.game.GameFilter.me)
+      Option.when(count > 0)(count)
 
   object NbGames:
     given Zero[NbGames] = Zero(NbGames(none, 0, 0, 0))
@@ -101,7 +105,7 @@ object UserInfo:
         ,
         gameCached.nbImportedBy(u.id).mon(lila.mon.user.segment("nbImported")),
         bookmarkApi.countByUser(u).mon(lila.mon.user.segment("nbBookmarks"))
-      ).mapN(NbGames.apply)
+      ).mapN((cross, playing, imported, bookmark) => NbGames(cross, playing, imported, bookmark))
 
   final class UserInfoApi(
       postApi: ForumPostApi,

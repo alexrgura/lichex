@@ -257,7 +257,7 @@ object header:
             ),
             href := routes.User.gamesAll(u.username)
           )(
-            trans.site.nbGames.plural(info.user.count.game, info.user.count.game.localize),
+            trans.site.nbGames.plural(info.nbGames, info.nbGames.localize),
             (info.nbs.playing > 0).option(
               span(
                 cls := "unread",

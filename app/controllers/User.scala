@@ -105,7 +105,8 @@ final class User(
           nbs <- showActivityAndGames
             .so(ctx.me)
             .soUse(env.userNbGames(u, withCrosstable = false, withPlaying = false))
-          info <- env.userInfo.fetch(u, nbs, isRestricted)
+          hex <- showActivityAndGames.so(env.profileGameHistory.counts(u.id, ctx.userId, detailed = false))
+          info <- env.userInfo.fetch(u, nbs.copy(hex = hex), isRestricted)
           _ <- env.userInfo.preloadTeams(info)
           social <- env.socialInfo(u)
           page <- renderPage:
@@ -139,16 +140,23 @@ final class User(
                 val full = !isRestricted
                 negotiate(
                   html = for
-                    nbs <- full
+                    native <- full
                       .so(ctx.me)
                       .soUse(env.userNbGames(u, withCrosstable = true, withPlaying = true))
+                    hex <- full.so(env.profileGameHistory.counts(u.id, ctx.userId, detailed = true))
+                    nbs = native.copy(hex = hex)
+                    hexOnly = env.hexGames.enabled && filter == "glinski"
                     filters = lila.app.mashup.GameFilterMenu(u, nbs, filter, ctx.isAuth)
-                    pag <- full.so(env.gamePaginator(u, nbs.some, filter = filters.current, page = page))
-                    _ <- lightUserApi.preloadMany(pag.currentPageResults.flatMap(_.userIds))
+                    pag <- full.so(env.profileGameHistory.page(u, nbs, filters.current, hexOnly, page))
+                    standardGames = pag.currentPageResults.collect { case game: GameModel => game }
+                    _ <- lightUserApi.preloadMany(pag.currentPageResults.flatMap {
+                      case game: GameModel => game.userIds
+                      case game: lila.app.mashup.ProfileGameHistory.Archived => game.accounts.toList.flatten
+                    })
                     _ <- env.tournament.cached.nameCache.preloadMany:
-                      pag.currentPageResults.flatMap(_.tournamentId).map(tid => tid -> ctx.lang)
+                      standardGames.flatMap(_.tournamentId).map(tid => tid -> ctx.lang)
                     _ <- env.swiss.cache.name.preloadMany:
-                      pag.currentPageResults.flatMap(_.swissId)
+                      standardGames.flatMap(_.swissId)
                     res <-
                       if HTTPRequest.isSynchronousHttp(ctx.req) then
                         for
@@ -159,10 +167,10 @@ final class User(
                           _ <- env.team.cached.lightCache.preloadMany(info.teamIds)
                           social <- env.socialInfo(u)
                           res <- Ok.page:
-                            views.user.show.page.games(info, pag, filters, searchForm, social)
+                            views.user.show.page.games(info, pag, filters, hexOnly, searchForm, social)
                         yield res
-                      else Ok.snip(views.user.show.gamesContent(u, nbs, pag, filters, filter)).toFuccess
-                  yield res.withCanonical(routes.User.games(u.username, filters.current.name)),
+                      else Ok.snip(views.user.show.gamesContent(u, nbs, pag, filters, hexOnly)).toFuccess
+                  yield res.withCanonical(routes.User.games(u.username, if hexOnly then "glinski" else filters.current.name)),
                   json = gamesForMobile(u, filter, page)
                 )
 

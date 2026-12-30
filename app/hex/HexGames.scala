@@ -42,12 +42,13 @@ final class HexGames(
         "lobbyHost" -> bdoc("name" -> players(creator).map(_.name.value)),
         "lobbyGuestName" -> players(!creator).map(_.name.value)
       )
+    val accounts = accountFields(players.map(_.map(_.id)))
     val rating = if rated.no then Future.successful(bdoc())
       else
         (players.white, players.black) match
           case (Some(white), Some(black)) if white.id != black.id => ratedFields(ByColor(white.id, black.id))
           case _ => Future.failed(IllegalArgumentException("A rated Gliński game needs two distinct accounts"))
-    rating.flatMap(fields => collection.insert.one(doc ++ fields))
+    rating.flatMap(fields => collection.insert.one(doc ++ accounts ++ fields))
       .map(_ => seats.map(seat => s"/hex/game/$id#join=$seat"))
 
   def startQuickPairing(clock: chess.Clock.Config, players: ByColor[UserId]): Fu[Option[ByColor[String]]] =
@@ -186,6 +187,34 @@ final class HexGames(
 object HexGames:
   import Glinski.given
 
+  val finishedStatuses = Set("checkmate", "resigned", "timeout", "draw", "stalemate")
+
+  def accounts(doc: Bdoc): ByColor[Option[UserId]] =
+    val fields = doc.getAsOpt[Bdoc]("accounts")
+    ByColor(
+      fields.flatMap(_.getAsOpt[UserId]("white")),
+      fields.flatMap(_.getAsOpt[UserId]("black"))
+    )
+
+  def accountFields(players: ByColor[Option[UserId]]): Bdoc =
+    bdoc(
+      "accounts" -> bdoc("white" -> players.white, "black" -> players.black),
+      "historyUids" -> players.toList.flatten.distinct
+    )
+
+  def archiveFields(doc: Bdoc, status: String, winner: Option[String], date: Option[Instant]): Bdoc =
+    val players = accounts(doc)
+    bdoc(
+      "archiveAt" -> date.getOrElse(java.time.Instant.EPOCH),
+      "archive" -> bdoc(
+        "status" -> status,
+        "rated" -> ratedPlayers(doc).isDefined,
+        "public" -> (doc.getAsOpt[Bdoc]("lobbyHost").isDefined || doc.getAsOpt[Int]("zeroLevel").isDefined),
+        "winner" -> winner,
+        "winnerId" -> winner.flatMap(side => players(Color.fromWhite(side == "white")))
+      )
+    )
+
   def ratedPlayers(doc: Bdoc): Option[ByColor[UserId]] =
     for
       players <- doc.getAsOpt[Bdoc]("ratedPlayers")
@@ -211,6 +240,8 @@ object HexGames:
       "joined" -> joined,
       "guest" -> guest,
       "revision" -> 0,
+      "createdAt" -> nowInstant,
+      "historyIndexed" -> true,
       "position" -> Json.stringify(Json.toJson(Glinski.initial))
     )
     val timed = clock.fold(doc)(c => doc ++ bdoc("clock" -> c.document))

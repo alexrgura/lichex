@@ -1,4 +1,6 @@
 import { myUserId } from 'lib';
+import { mountHexBoard, type Color } from 'lib/hexBoard/board';
+import { boardPosition, hexPieceUrl, type RoundPosition } from 'lib/hexBoard/game';
 import { licon } from 'lib/licon';
 import { pubsub } from 'lib/pubsub';
 import { alert, makeLinkPopups } from 'lib/view';
@@ -8,6 +10,8 @@ const gamesAngle = document.querySelector<HTMLElement>('.games');
 if (gamesAngle) gamesAngle.style.visibility = 'hidden'; // FOUC
 
 export async function initModule(): Promise<void> {
+  renderHexPreviews();
+  pubsub.on('content-loaded', renderHexPreviews);
   makeLinkPopups($('.social_links'));
   makeLinkPopups($('.user-infos .bio'));
 
@@ -76,6 +80,19 @@ export async function initModule(): Promise<void> {
   });
   setTimeout(() => {
     if (gamesAngle) gamesAngle.style.visibility = 'visible'; // FOUC
+  });
+}
+
+function renderHexPreviews(): void {
+  document.querySelectorAll<HTMLElement>('[data-hex-preview]').forEach(host => {
+    const position = JSON.parse(host.dataset.hexPreview!) as RoundPosition;
+    delete host.dataset.hexPreview;
+    mountHexBoard(host, boardPosition(position), {
+      orientation: host.dataset.color as Color,
+      pieceUrl: hexPieceUrl,
+      coordinates: 'hidden',
+      onMove: () => undefined,
+    });
   });
 }
 

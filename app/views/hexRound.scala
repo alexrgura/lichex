@@ -8,7 +8,7 @@ object hexRound:
 
   private val channel = lila.tv.Tv.Channel.Glinski
 
-  def page(gameId: Option[String])(using Context) = roundPage(gameId, None, flip = false)
+  def page(gameId: Option[String], flip: Boolean = false)(using Context) = roundPage(gameId, None, flip)
 
   def tv(gameId: Option[String], champions: lila.tv.Tv.Champions, flip: Boolean)(using Context) =
     roundPage(gameId, Some(champions), flip)

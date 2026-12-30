@@ -354,6 +354,11 @@ db.tutor_report.createIndex({ 'config.user': 1, at: -1 });
 db.tutor_report.createIndex({ at: -1 }); // for duration estimation
 
 db.local_hex_game.createIndex({ ratingDue: 1 }, { sparse: true });
+db.local_hex_game.createIndex(
+  { historyUids: 1, archiveAt: -1, _id: -1 },
+  { partialFilterExpression: { archiveAt: { $exists: true } } },
+);
+db.local_hex_game.createIndex({ historyIndexed: 1 });
 db.local_hex_game.createIndex({ tvMovedAt: -1 }, { sparse: true });
 db.local_hex_game.createIndex(
   { ratingPublished: 1 },

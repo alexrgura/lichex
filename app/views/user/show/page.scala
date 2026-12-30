@@ -5,7 +5,7 @@ import play.api.data.Form
 import scalalib.json.SafeJsonStr
 
 import lila.app.UiEnv.{ *, given }
-import lila.app.mashup.UserInfo
+import lila.app.mashup.{ ProfileGameHistory, UserInfo }
 import lila.game.GameFilter
 import lila.rating.UserWithPerfs.titleUsernameWithBestRating
 
@@ -36,6 +36,7 @@ object page:
       .js(esModules())
       .js(isGranted(_.AccountInfo).option(esmInit("mod.autolink")))
       .css("user.show")
+      .css(env.hexGames.enabled.option("bits.hexRound"))
       .css(isGranted(_.UserModView).option("mod.user"))
       .flag(_.noRobots, !indexable(u)):
         main(cls := "page-menu", ui.dataUsername := u.username)(
@@ -48,18 +49,21 @@ object page:
 
   def games(
       info: UserInfo,
-      games: scalalib.paginator.Paginator[Game],
+      games: scalalib.paginator.Paginator[ProfileGameHistory.Entry],
       filters: lila.game.GameFilterMenu,
+      hexOnly: Boolean,
       searchForm: Option[Form[?]],
       social: UserInfo.Social
   )(using Context) =
     val u = info.user
-    val filterName = userGameFilterTitleNoTag(u, info.nbs, filters.current)
+    val filterName = if hexOnly then lila.rating.PerfType.Glinski.trans
+      else userGameFilterTitleNoTag(u, info.nbs, filters.current)
     val pageName = (games.currentPage > 1).so(s" - page ${games.currentPage}")
     Page(s"${u.username} $filterName$pageName")
       .js(pageModule(info))
       .js(esModules(filters.current.name == "search"))
       .css("user.show")
+      .css(env.hexGames.enabled.option("bits.hexRound"))
       .css((filters.current.name == "search").option("user.show.search"))
       .css(isGranted(_.UserModView).option("mod.user"))
       .flag(_.noRobots, !indexable(u)):
@@ -68,7 +72,7 @@ object page:
           div(cls := "page-menu__content box user-show")(
             views.user.show.header(u, info, UserInfo.Angle.Games(searchForm), social),
             div(cls := "angle-content"):
-              gamesContent(u, info.nbs, games, filters, filters.current.name)
+              gamesContent(u, info.nbs, games, filters, hexOnly)
           )
         )
 
@@ -103,12 +107,12 @@ object page:
   def userGameFilterTitleNoTag(u: User, nbs: UserInfo.NbGames, filter: GameFilter)(using Translate): String =
     import ui.transLocalize
     filter match
-      case GameFilter.all => transLocalize(trans.site.nbGames, u.count.game)
+      case GameFilter.all => transLocalize(trans.site.nbGames, u.count.game + nbs.hex(GameFilter.all))
       case GameFilter.me => nbs.withMe.so(transLocalize(trans.site.nbGamesWithYou, _))
-      case GameFilter.rated => transLocalize(trans.site.nbRated, u.count.rated)
-      case GameFilter.win => transLocalize(trans.site.nbWins, u.count.win)
-      case GameFilter.loss => transLocalize(trans.site.nbLosses, u.count.loss)
-      case GameFilter.draw => transLocalize(trans.site.nbDraws, u.count.draw)
+      case GameFilter.rated => transLocalize(trans.site.nbRated, u.count.rated + nbs.hex(GameFilter.rated))
+      case GameFilter.win => transLocalize(trans.site.nbWins, u.count.win + nbs.hex(GameFilter.win))
+      case GameFilter.loss => transLocalize(trans.site.nbLosses, u.count.loss + nbs.hex(GameFilter.loss))
+      case GameFilter.draw => transLocalize(trans.site.nbDraws, u.count.draw + nbs.hex(GameFilter.draw))
       case GameFilter.playing => transLocalize(trans.site.nbPlaying, nbs.playing)
       case GameFilter.bookmark => transLocalize(trans.site.nbBookmarks, nbs.bookmark)
       case GameFilter.imported => transLocalize(trans.site.nbImportedGames, nbs.imported)

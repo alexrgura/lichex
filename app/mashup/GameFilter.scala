@@ -19,10 +19,10 @@ object GameFilterMenu:
       GameFilter.all,
       List(
         (~nbs.withMe > 0).option(GameFilter.me),
-        (user.count.rated > 0).option(GameFilter.rated),
-        (user.count.win > 0).option(GameFilter.win),
-        (user.count.loss > 0).option(GameFilter.loss),
-        (user.count.draw > 0).option(GameFilter.draw),
+        (user.count.rated + nbs.hex(GameFilter.rated) > 0).option(GameFilter.rated),
+        (user.count.win + nbs.hex(GameFilter.win) > 0).option(GameFilter.win),
+        (user.count.loss + nbs.hex(GameFilter.loss) > 0).option(GameFilter.loss),
+        (user.count.draw + nbs.hex(GameFilter.draw) > 0).option(GameFilter.draw),
         (nbs.playing > 0).option(GameFilter.playing),
         (nbs.bookmark > 0).option(GameFilter.bookmark),
         (nbs.imported > 0).option(GameFilter.imported),
@@ -32,7 +32,7 @@ object GameFilterMenu:
 
     lila.game.GameFilterMenu(filters, GameFilter(currentName))
 
-  private def cachedNbOf(
+  private[mashup] def cachedNbOf(
       user: User,
       nbs: Option[UserInfo.NbGames],
       filter: GameFilter
@@ -41,7 +41,7 @@ object GameFilterMenu:
       case GameFilter.bookmark => nbs.map(_.bookmark)
       case GameFilter.imported => nbs.map(_.imported)
       case GameFilter.all => user.count.game.some
-      case GameFilter.me => nbs.flatMap(_.withMe)
+      case GameFilter.me => nbs.flatMap(_.crosstable.map(_.crosstable.nbGames))
       case GameFilter.rated => user.count.rated.some
       case GameFilter.win => user.count.win.some
       case GameFilter.loss => user.count.loss.some
