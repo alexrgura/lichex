@@ -1,16 +1,15 @@
-import { licon } from 'lib/licon';
 import perfIcons from 'lib/game/perfIcons';
 import { dataIcon, enter, hl, onChange, option } from 'lib/view';
 
+import type { SetupVariant } from '@/interfaces';
 import { variantsForGameType } from '@/options';
 import type SetupController from '@/setupCtrl';
-import type { SetupVariant } from '@/interfaces';
 
 const name = (variant: SetupVariant): string =>
   variant === 'glinski' ? 'Gliński’s Hexagonal Chess' : i18n.variant[variant];
 const description = (variant: SetupVariant): string =>
   variant === 'glinski' ? 'Play on a 91-cell hexagonal board' : i18n.variant[`${variant}Title`];
-const icon = (variant: SetupVariant) => dataIcon(variant === 'glinski' ? licon.Swords : perfIcons[variant]);
+const icon = (variant: SetupVariant) => dataIcon(perfIcons[variant]);
 
 export const variantPicker = (setupCtrl: SetupController) => {
   const choices: SetupVariant[] = setupCtrl.gameType ? [...variantsForGameType(setupCtrl.gameType)] : [];
@@ -21,9 +20,7 @@ export const variantPicker = (setupCtrl: SetupController) => {
       hl(
         'select#sf_variant',
         { on: onChange(setupCtrl.selectVariant) },
-        choices.map(variant =>
-          option(variant, setupCtrl.variant())(name(variant)),
-        ),
+        choices.map(variant => option(variant, setupCtrl.variant())(name(variant))),
       ),
     ]);
   }
@@ -51,10 +48,7 @@ export const variantPicker = (setupCtrl: SetupController) => {
       },
       [
         hl('span.icon', { attrs: icon(currentVariant) }),
-        hl('div.text', [
-          hl('span.name', name(currentVariant)),
-          hl('span.desc', description(currentVariant)),
-        ]),
+        hl('div.text', [hl('span.name', name(currentVariant)), hl('span.desc', description(currentVariant))]),
       ],
     ),
   ];

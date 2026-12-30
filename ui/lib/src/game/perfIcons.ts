@@ -1,6 +1,6 @@
 import { licon, type LiconValue } from '@/licon';
 
-const perfIcons: Record<VariantKey | Speed, LiconValue> = {
+const perfIcons: Record<VariantKey | Speed | 'glinski', LiconValue> = {
   ultraBullet: licon.UltraBullet,
   bullet: licon.Bullet,
   blitz: licon.FlameBlitz,
@@ -17,6 +17,7 @@ const perfIcons: Record<VariantKey | Speed, LiconValue> = {
   racingKings: licon.FlagRacingKings,
   crazyhouse: licon.Crazyhouse,
   fromPosition: licon.Pencil,
+  glinski: licon.Hexagon,
 };
 
 export default perfIcons;

@@ -3,6 +3,7 @@ package views
 import play.api.libs.json.{ JsObject, Json }
 
 import lila.app.UiEnv.{ *, given }
+import lila.rating.PerfType
 
 object hexRound:
 
@@ -19,7 +20,7 @@ object hexRound:
       flip: Boolean
   )(using ctx: Context) =
     val onTv = champions.isDefined
-    val variant = lila.rating.PerfType.Glinski.trans
+    val variant = PerfType.Glinski.trans
     Page(if onTv then s"$variant • Lichess TV" else variant)
       .css((if gameId.isDefined then List("round", "bits.hexRound") else List("bits.hexRound"))*)
       .js(Esm("bits.hexRound"))
@@ -71,7 +72,7 @@ object hexRound:
               st.aside(cls := "round__side")(
                 div(cls := "game__meta")(
                   st.section(
-                    div(cls := "game__meta__infos", dataIcon := Icon.Swords)(
+                    div(cls := "game__meta__infos", dataIcon := PerfType.Glinski.icon)(
                       div(cls := "header")(
                         div(cls := "setup")(
                           span(id := "hex-time-label")("Unlimited"),
@@ -138,7 +139,7 @@ object hexRound:
       engine: Boolean,
       zero: Boolean
   )(using ctx: Context) =
-    Page(s"${trans.site.analysis.txt()} • ${lila.rating.PerfType.Glinski.trans}")
+    Page(s"${trans.site.analysis.txt()} • ${PerfType.Glinski.trans}")
       .css("analyse.free", "analyse.hex")
       .js(Esm("analyse.hex"))
       .csp(_.withWebAssembly)
@@ -192,7 +193,7 @@ object hexRound:
         )
 
   def waiting(gameId: String, clock: Option[String])(using Context) =
-    Page(lila.rating.PerfType.Glinski.trans)
+    Page(PerfType.Glinski.trans)
       .css("challenge.page", "bits.hexRound")
       .js(Esm("bits.hexRound"))
       .flag(_.noRobots):
@@ -205,9 +206,9 @@ object hexRound:
           h1(cls := "box__top", id := "hex-challenge-title")(trans.challenge.challengeToPlay()),
           div(cls := "details-wrapper")(
             div(cls := "content")(
-              div(cls := "variant", dataIcon := Icon.Swords)(
+              div(cls := "variant", dataIcon := PerfType.Glinski.icon)(
                 div(
-                  a(href := "/hex")(lila.rating.PerfType.Glinski.trans),
+                  a(href := "/hex")(PerfType.Glinski.trans),
                   br,
                   span(cls := "clock")(clock.getOrElse(trans.site.unlimited.txt()))
                 )

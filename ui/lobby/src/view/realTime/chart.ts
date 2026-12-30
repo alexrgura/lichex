@@ -46,7 +46,7 @@ function renderPlot(ctrl: LobbyController, hook: Hook) {
   return h('span#' + klass, {
     key: hook.id,
     attrs: {
-      'data-icon': hook.variant === 'glinski' ? licon.Swords : perfIcons[hook.perf],
+      'data-icon': perfIcons[hook.variant ?? hook.perf],
       style: `bottom:${percents(bottom)};left:${percents(left)}`,
     },
     hook: {
@@ -86,7 +86,7 @@ function renderHook(ctrl: LobbyController, hook: Hook): string {
   html += `<div>${hook.clock}</div>`;
   html +=
     hook.variant === 'glinski'
-      ? `<icon data-icon="${licon.Swords}"> ${glinskiName} · ${i18n.site[hook.ra ? 'rated' : 'casual']}</icon>`
+      ? `<icon data-icon="${perfIcons.glinski}"> ${glinskiName} · ${i18n.site[hook.ra ? 'rated' : 'casual']}</icon>`
       : `<icon data-icon="${perfIcons[hook.perf]}"> ${i18n.site[hook.ra ? 'rated' : 'casual']}</icon>`;
   html += '</div></div>';
   return html;

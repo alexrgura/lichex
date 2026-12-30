@@ -157,7 +157,7 @@ enum PerfType(
       extends PerfType(
         PerfId(21),
         key = PerfKey.glinski,
-        icon = Icon.Swords,
+        icon = Icon.Hexagon,
         nameKey = I18nKey.variant.glinski,
         descKey = I18nKey.variant.glinskiTitle
       )

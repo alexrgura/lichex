@@ -2,7 +2,6 @@ import { h } from 'snabbdom';
 
 import { perfName } from 'lib/game/perf';
 import perfIcons from 'lib/game/perfIcons';
-import { licon } from 'lib/licon';
 import { dataIcon, icon, type MaybeVNode } from 'lib/view';
 
 import type LobbyController from '@/ctrl';
@@ -16,7 +15,7 @@ export const ratingView = ({ opts, data, setupCtrl }: LobbyController): MaybeVNo
   if (!perf) return undefined;
   const hex = setupCtrl.variant() === 'glinski';
   const name = hex ? glinskiName : perfName(perf);
-  const glyph = hex ? licon.Swords : perfIcons[perf];
+  const glyph = perfIcons[hex ? 'glinski' : perf];
 
   return h(
     'div.ratings',

@@ -35,7 +35,7 @@ function renderHook(ctrl: LobbyController, hook: Hook) {
       td(hook.clock),
       td(
         span(
-          { ...dataIcon(hook.variant === 'glinski' ? licon.Swords : perfIcons[hook.perf]) },
+          { ...dataIcon(perfIcons[hook.variant ?? hook.perf]) },
           hook.variant === 'glinski'
             ? `${glinskiName} · ${i18n.site[hook.ra ? 'rated' : 'casual']}`
             : i18n.site[hook.ra ? 'rated' : 'casual'],
