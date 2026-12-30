@@ -114,11 +114,12 @@ final class Setup(
                     hexPerf <- if glinski then ctx.userId.traverse(env.hexGames.perf) else fuccess(None)
                     given Perf = hexPerf.getOrElse(me.fold(lila.rating.Perf.default)(_.perfs(userConfig.perfType)))
                     blocking <- ctx.userId.so(env.relation.api.fetchBlocking)
+                    excluded = (glinski && ctx.isAuth).so(get("blocking").flatMap(UserStr.read).map(_.id))
                     res <- processor.hook(
                       userConfig.withinLimits,
                       sri,
                       req.sid,
-                      lila.core.pool.Blocking(blocking),
+                      lila.core.pool.Blocking(blocking ++ excluded),
                       glinski = glinski,
                       glinskiPerf = hexPerf
                     )(using me)

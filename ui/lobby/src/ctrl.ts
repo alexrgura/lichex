@@ -1,13 +1,14 @@
 import { numberSpread } from 'lib/i18n';
 import * as poolRangeStorage from 'lib/poolRangeStorage';
-import { glinskiPoolPrefix } from './interfaces';
 import { pubsub } from 'lib/pubsub';
 import { colors } from 'lib/setup/color';
 import { wsPingInterval } from 'lib/socket';
 import { storage, type LichessStorage } from 'lib/storage';
+import { alert } from 'lib/view';
 
 import Filter from './filter';
 import LobbyHooks from './hooks';
+import { glinskiPoolPrefix } from './interfaces';
 import type {
   LobbyOpts,
   LobbyData,
@@ -46,6 +47,7 @@ export default class LobbyController {
 
   private readonly poolInStorage: LichessStorage;
   private flushHooksTimeout?: number;
+  private creatingQuickPairingOffer = false;
   private readonly alreadyWatching: string[] = [];
 
   constructor(
@@ -224,7 +226,8 @@ export default class LobbyController {
   clickHook = async (id: string) => {
     const hook = this.hooks.find(id);
     if (!hook || hook.disabled || this.hooks.stepping || this.redirecting) return;
-    if (hook.action === 'cancel' || (await variantConfirm(hook.variant ?? hook.perf))) this.socket.send(hook.action, hook.id);
+    if (hook.action === 'cancel' || (await variantConfirm(hook.variant ?? hook.perf)))
+      this.socket.send(hook.action, hook.id);
   };
 
   clickSeek = async (id: string) => {
@@ -240,19 +243,35 @@ export default class LobbyController {
     this.redraw();
   };
 
-  onHookCreate = (data: { hook: Hook }) => {
+  onHookCreate = (data: { hook: Pick<Hook, 'id'> }) => {
     this.hooks.onCreate(data);
     this.flushHooks(true);
   };
 
   clickPool = (id: string) => {
-    if (!this.me) {
-      xhr.anonPoolSeek(this.pools.find(p => p.id === id)!).then(this.onHookCreate);
-      this.setTab('real_time');
-    } else if (this.poolMember?.id === id) this.leavePool();
+    const pool = this.pools.find(p => p.id === id);
+    if (!pool) return;
+    if (!this.me || pool.id.startsWith(glinskiPoolPrefix)) void this.createQuickPairingOffer(pool);
+    else if (this.poolMember?.id === id) this.leavePool();
     else this.enterPool({ id });
     this.redraw();
   };
+
+  private async createQuickPairingOffer(pool: Pool, options?: Pick<PoolMember, 'range' | 'blocking'>) {
+    if (this.creatingQuickPairingOffer || this.redirecting) return;
+    this.creatingQuickPairingOffer = true;
+    this.leavePool();
+    this.setTab('real_time');
+    try {
+      this.onHookCreate(
+        await xhr.quickPairingOffer(pool, !!this.me && pool.id.startsWith(glinskiPoolPrefix), options),
+      );
+    } catch {
+      await alert('Could not create the lobby game. Please try again.');
+    } finally {
+      this.creatingQuickPairingOffer = false;
+    }
+  }
 
   enterPool = (member: PoolMember) => {
     poolRangeStorage.set(this.me?.username, member.id, member.range);
@@ -342,7 +361,9 @@ export default class LobbyController {
 
     const range = poolRangeStorage.get(this.me?.username, pool.id) ?? undefined;
     this.setTab('pools');
-    if (this.me) this.enterPool({ id: pool.id, blocking, range });
+    if (this.me && pool.id.startsWith(glinskiPoolPrefix))
+      void this.createQuickPairingOffer(pool, { blocking, range });
+    else if (this.me) this.enterPool({ id: pool.id, blocking, range });
     else setTimeout(() => this.clickPool(pool.id), 1500);
     history.replaceState(null, '', '/');
   };

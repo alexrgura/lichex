@@ -32,7 +32,7 @@ export default class LobbyHooks {
     this.initAll();
   };
 
-  onCreate = ({ hook }: { hook: Hook }) => {
+  onCreate = ({ hook }: { hook: Pick<Hook, 'id'> }) => {
     this.myIds.add(hook.id);
     this.initAll();
   };
