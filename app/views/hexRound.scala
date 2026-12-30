@@ -19,7 +19,8 @@ object hexRound:
       flip: Boolean
   )(using ctx: Context) =
     val onTv = champions.isDefined
-    Page(if onTv then s"${channel.name} • Lichess TV" else channel.name)
+    val variant = lila.rating.PerfType.Glinski.trans
+    Page(if onTv then s"$variant • Lichess TV" else variant)
       .css((if gameId.isDefined then List("round", "bits.hexRound") else List("bits.hexRound"))*)
       .js(Esm("bits.hexRound"))
       .css(onTv.option(if gameId.isDefined then "bits.tv.single" else "bits.tv.games"))
@@ -44,12 +45,12 @@ object hexRound:
                 champions.map(views.tv.ui.side.channels(channel, _, _.tvCall))
               ,
               div(cls := "page-menu__content box box-pad")(
-                h1(channel.name),
+                h1(variant),
                 p(id := "hex-status", attr("role") := "status")("Waiting for a rated game.")
               )
             )
             else frag(
-              h1("Gliński’s Hexagonal Chess"),
+              h1(variant),
               p("Start a private game and send the invite link to a friend."),
               div(cls := "hex-round__controls")(
                 label(
@@ -77,7 +78,7 @@ object hexRound:
                           " • ",
                           span(id := "hex-mode-label")(trans.site.casual()),
                           " • ",
-                          a(href := "/hex/analysis")("Gliński’s Hexagonal Chess")
+                          a(href := "/hex/analysis")(variant)
                         )
                       )
                     )
@@ -134,7 +135,7 @@ object hexRound:
       engine: Boolean,
       zero: Boolean
   )(using ctx: Context) =
-    Page(s"${trans.site.analysis.txt()} • Gliński’s Hexagonal Chess")
+    Page(s"${trans.site.analysis.txt()} • ${lila.rating.PerfType.Glinski.trans}")
       .css("analyse.free", "analyse.hex")
       .js(Esm("analyse.hex"))
       .csp(_.withWebAssembly)
@@ -188,7 +189,7 @@ object hexRound:
         )
 
   def waiting(gameId: String, clock: Option[String])(using Context) =
-    Page("Gliński’s Hexagonal Chess")
+    Page(lila.rating.PerfType.Glinski.trans)
       .css("challenge.page", "bits.hexRound")
       .js(Esm("bits.hexRound"))
       .flag(_.noRobots):
@@ -203,7 +204,7 @@ object hexRound:
             div(cls := "content")(
               div(cls := "variant", dataIcon := Icon.Swords)(
                 div(
-                  a(href := "/hex")("Gliński’s Hexagonal Chess"),
+                  a(href := "/hex")(lila.rating.PerfType.Glinski.trans),
                   br,
                   span(cls := "clock")(clock.getOrElse(trans.site.unlimited.txt()))
                 )

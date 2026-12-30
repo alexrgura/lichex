@@ -20,4 +20,6 @@
   <string name="crazyhouseTitle">Zbite przeciwnikowi bierki można z powrotem postawić na szachownicy zamiast swojego posunięcia.</string>
   <string name="fromPosition">Z zadanej pozycji</string>
   <string name="fromPositionTitle">Standardowa partia szachów startując z zadanej pozycji</string>
+  <string name="glinski">Szachy heksagonalne Glińskiego</string>
+  <string name="glinskiTitle">Szachy na sześciokątnej planszy z 91 polami i trzema gońcami po każdej stronie</string>
 </resources>

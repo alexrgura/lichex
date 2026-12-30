@@ -43,7 +43,7 @@ final class HexGames(
         "lobbyGuestName" -> players(!creator).map(_.name.value)
       )
     val accounts = accountFields(players.map(_.map(_.id)))
-    val rating = if rated.no then Future.successful(bdoc())
+    val rating = if rated.no then ratingSnapshotFields(players.map(_.map(_.id)))
       else
         (players.white, players.black) match
           case (Some(white), Some(black)) if white.id != black.id => ratedFields(ByColor(white.id, black.id))
@@ -74,13 +74,33 @@ final class HexGames(
       List(white, black).flatten.maxByOption(_.nb).getOrElse(PerfDefaults.default)
     )
 
+  def ratingSnapshotFields(players: ByColor[Option[UserId]]): Fu[Bdoc] =
+    players.white.traverse(perf).zip(players.black.traverse(perf)).map((white, black) =>
+      snapshotFields(ByColor(white, black))
+    )
+
+  def joinRatingFields(side: Color, player: UserId): Fu[Bdoc] = perf(player).map { rating =>
+    bdoc(
+      s"ratingStart.${side.name}" -> rating,
+      s"ratingProvisional.${side.name}" -> rating.provisional.yes
+    )
+  }
+
+  private def snapshotFields(ratings: ByColor[Option[Perf]]): Bdoc =
+    bdoc(
+      "ratingStart" -> bdoc("white" -> ratings.white, "black" -> ratings.black),
+      "ratingProvisional" -> bdoc(
+        "white" -> ratings.white.map(_.provisional.yes),
+        "black" -> ratings.black.map(_.provisional.yes)
+      )
+    )
+
   def ratedFields(players: ByColor[UserId]): Fu[Bdoc] =
     playerPerfs(players).map: ratings =>
       bdoc(
         "ratedPlayers" -> bdoc("white" -> players.white, "black" -> players.black),
-        "ratingStart" -> bdoc("white" -> ratings.white, "black" -> ratings.black),
         "tvRating" -> ((ratings.white.intRating.value + ratings.black.intRating.value) / 2)
-      )
+      ) ++ snapshotFields(ratings.map(some))
 
   // Publish from the durable game ledger. Reading the latest perf also backfills old
   // games without replacing a player's current profile or leaderboard rating with an older one.
@@ -202,7 +222,13 @@ object HexGames:
       "historyUids" -> players.toList.flatten.distinct
     )
 
-  def archiveFields(doc: Bdoc, status: String, winner: Option[String], date: Option[Instant]): Bdoc =
+  def archiveFields(
+      doc: Bdoc,
+      status: String,
+      winner: Option[String],
+      date: Option[Instant],
+      finishedAt: Option[Instant] = None
+  ): Bdoc =
     val players = accounts(doc)
     bdoc(
       "archiveAt" -> date.getOrElse(java.time.Instant.EPOCH),
@@ -211,6 +237,7 @@ object HexGames:
         "rated" -> ratedPlayers(doc).isDefined,
         "public" -> (doc.getAsOpt[Bdoc]("lobbyHost").isDefined || doc.getAsOpt[Int]("zeroLevel").isDefined),
         "winner" -> winner,
+        "finishedAt" -> finishedAt,
         "winnerId" -> winner.flatMap(side => players(Color.fromWhite(side == "white")))
       )
     )

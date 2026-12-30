@@ -74,22 +74,26 @@ object gamesContent:
 
   private def hexGame(game: ProfileGameHistory.Archived, user: UserId)(using Context): Frag =
     val color = game.colorOf(user)
-    val moveText = game.status match
-      case "checkmate" => trans.site.checkmate()
-      case "stalemate" => trans.site.stalemate()
-      case "resigned" =>
-        if game.winner.exists(_.white) then trans.site.blackResigned() else trans.site.whiteResigned()
-      case "timeout" => if game.winner.exists(_.white) then trans.site.blackRanOutOfTime() else trans.site.whiteRanOutOfTime()
-      case _ => trans.site.draw()
-    val score = if game.status == "stalemate" then
-      if game.winner.exists(_.white) then "¾–¼" else "¼–¾"
-    else game.winner.fold("½–½")(c => if c.white then "1–0" else "0–1")
+    val ui = views.game.ui
+    val widgets = ui.widgets
+    val status = game.status match
+      case "checkmate" => chess.Status.Mate
+      case "stalemate" => chess.Status.Stalemate
+      case "resigned" => chess.Status.Resign
+      case "timeout" => chess.Status.Outoftime
+      case "draw" => chess.Status.Draw
+      case _ => chess.Status.UnknownFinish
+    val end = ui.finishLabel(status, game.winner.fold(chess.Color.White)(c => !c))
     def player(side: chess.Color) =
       div(cls := s"player ${side.name}"):
-        game.computer.filter(_ => game.guest == side).fold[Frag](
-          userIdLink(game.accounts(side), withOnline = false)
-        )(level => frag(s"HexChess Zero level $level"))
-    val widgets = views.game.ui.widgets
+        game.computer.filter(_ => game.guest == side) match
+          case Some(level) => span(trans.site.aiNameLevelAiLevel("HexChess Zero", level))
+          case None =>
+            game.accounts(side).fold[Frag](span(cls := "anon")(trans.site.anonymous())) { account =>
+              game.ratings(side).fold[Frag](userIdLink(account.some, withOnline = false)) { rating =>
+                widgets.ratedPlayer(account, rating.rating, rating.provisional, rating.diff)
+              }
+            }
     st.article(cls := "game-row paginated", attr("data-glinski-game") := game.id)(
       widgets.overlayLink(href := game.url(user), attr("aria-label") := lila.rating.PerfType.Glinski.trans),
       div(
@@ -103,7 +107,7 @@ object gamesContent:
         div(cls := "header", dataIcon := lila.rating.PerfType.Glinski.icon)(
           div(cls := "header__text")(
             strong(
-              game.clock.fold[Frag](trans.site.unlimited())(frag(_)),
+              game.clock.fold[Frag](span(title := trans.site.unlimited.txt())("∞"))(frag(_)),
               widgets.separator,
               lila.rating.PerfType.Glinski.trans,
               widgets.separator,
@@ -113,10 +117,6 @@ object gamesContent:
           )
         ),
         div(cls := "versus")(player(chess.Color.White), div(cls := "swords", dataIcon := Icon.Swords), player(chess.Color.Black)),
-        div(cls := "result")(
-          strong(cls := game.winner.map(w => if w == color then "win" else "loss"))(score),
-          widgets.separator,
-          moveText
-        )
+        widgets.finishedResult(end, game.winner, Some(color))
       )
     )

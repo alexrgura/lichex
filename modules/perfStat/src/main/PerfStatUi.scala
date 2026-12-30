@@ -44,7 +44,8 @@ final class PerfStatUi(helpers: Helpers)(communityMenu: Context ?=> Frag):
                 a(
                   cls := "button button-empty text",
                   dataIcon := perfType.icon,
-                  href := s"${routes.User.games(user.username, "search")}?perf=${perfType.id}"
+                  href := (if perfType == PerfType.Glinski then routes.User.games(user.username, "glinski").url
+                           else s"${routes.User.games(user.username, "search")}?perf=${perfType.id}")
                 )(tps.viewTheGames())
               )
             ),
@@ -79,14 +80,17 @@ final class PerfStatUi(helpers: Helpers)(communityMenu: Context ?=> Frag):
 
   def content(data: PerfStatData)(using Context): Frag =
     import data.*
+    val gameUrl: GameId => String =
+      if stat.perfType == PerfType.Glinski then id => s"/hex/game/$id"
+      else id => s"${routes.Round.watcher(id, Color.white)}?pov=${user.username}"
     div(cls := "box__pad perf-stat__content")(
       glicko(user.user, stat.perfType, user.perfs(stat.perfType), percentile),
-      counter(stat.count),
-      highlow(stat, percentileLow, percentileHigh, user.user),
-      resultStreak(stat.resultStreak, user.user),
-      result(stat, user.user),
-      playStreakNb(stat.playStreak, user.user),
-      playStreakTime(stat.playStreak, user.user)
+      counter(stat.count, stat.perfType != PerfType.Glinski),
+      highlow(stat, percentileLow, percentileHigh, gameUrl),
+      resultStreak(stat.resultStreak, gameUrl),
+      result(stat, gameUrl),
+      playStreakNb(stat.playStreak, gameUrl),
+      playStreakTime(stat.playStreak, gameUrl)
     )
 
   private def decimal(v: Double) = scalalib.Maths.roundDownAt(v, 2)
@@ -142,7 +146,7 @@ final class PerfStatUi(helpers: Helpers)(communityMenu: Context ?=> Frag):
   private def pct(num: Int, denom: Int): String =
     (denom != 0).so(s"${Math.round(num * 100.0 / denom)}%")
 
-  private def counter(count: lila.perfStat.Count)(using Translate): Frag =
+  private def counter(count: lila.perfStat.Count, nativeGame: Boolean)(using Translate): Frag =
     st.section(cls := "counter split")(
       div(
         table(
@@ -157,16 +161,10 @@ final class PerfStatUi(helpers: Helpers)(communityMenu: Context ?=> Frag):
               td(count.rated.localize),
               td(pct(count.rated, count.all))
             ),
-            tr(cls := "full")(
-              th(tps.tournamentGames()),
-              td(count.tour.localize),
-              td(pct(count.tour, count.all))
-            ),
-            tr(cls := "full")(
-              th(tps.berserkedGames()),
-              td(count.berserk.localize),
-              td(pct(count.berserk, count.tour))
-            ),
+            nativeGame.option(frag(
+              tr(cls := "full")(th(tps.tournamentGames()), td(count.tour.localize), td(pct(count.tour, count.all))),
+              tr(cls := "full")(th(tps.berserkedGames()), td(count.berserk.localize), td(pct(count.berserk, count.tour)))
+            )),
             (count.seconds > 0).option(
               tr(cls := "full")(
                 th(tps.timeSpentPlaying()),
@@ -199,12 +197,14 @@ final class PerfStatUi(helpers: Helpers)(communityMenu: Context ?=> Frag):
               td(tag("red")(count.loss.localize)),
               td(tag("red")(pct(count.loss, count.all)))
             ),
-            tr(cls := "full")(
-              th(tps.disconnections()),
-              td((count.disconnects > count.all * 100 / 15).option(tag("red")))(
-                count.disconnects.localize
-              ),
-              td(pct(count.disconnects, count.all))
+            nativeGame.option(
+              tr(cls := "full")(
+                th(tps.disconnections()),
+                td((count.disconnects > count.all * 100 / 15).option(tag("red")))(
+                  count.disconnects.localize
+                ),
+                td(pct(count.disconnects, count.all))
+              )
             )
           )
         )
@@ -216,36 +216,36 @@ final class PerfStatUi(helpers: Helpers)(communityMenu: Context ?=> Frag):
       opt: Option[lila.perfStat.RatingAt],
       pctStr: Option[String],
       color: String,
-      u: User
+      gameUrl: GameId => String
   )(using Translate): Frag = opt match
     case Some(r) =>
       div(
         h2(title(strong(tag(color)(r.int, pctStr.map(st.title := _))))),
         gameLink(
           cls := "glpt",
-          href := s"${routes.Round.watcher(r.gameId, Color.white)}?pov=${u.username}"
+          href := gameUrl(r.gameId)
         ):
           absClientInstant(r.at)
       )
     case None => div(h2(title(emptyFrag)), " ", span(tps.notEnoughGames()))
 
-  private def highlow(stat: PerfStat, pctLow: Option[Double], pctHigh: Option[Double], u: User)(using
+  private def highlow(stat: PerfStat, pctLow: Option[Double], pctHigh: Option[Double], gameUrl: GameId => String)(using
       Translate
   ): Frag =
     import stat.perfType
     def titleOf(v: Double) = trans.site.betterThanPercentPlayers.txt(s"$v%", perfType.trans)
     st.section(cls := "highlow split")(
-      highlowSide(tps.highestRating(_), stat.highest, pctHigh.filter(_ != 0.0).map(titleOf), "green", u),
-      highlowSide(tps.lowestRating(_), stat.lowest, pctLow.filter(_ != 0.0).map(titleOf), "red", u)
+      highlowSide(tps.highestRating(_), stat.highest, pctHigh.filter(_ != 0.0).map(titleOf), "green", gameUrl),
+      highlowSide(tps.lowestRating(_), stat.lowest, pctLow.filter(_ != 0.0).map(titleOf), "red", gameUrl)
     )
 
-  private def fromTo(s: lila.perfStat.Streak, u: User)(using Translate): Frag =
+  private def fromTo(s: lila.perfStat.Streak, gameUrl: GameId => String)(using Translate): Frag =
     s.from match
       case Some(from) =>
         tps.fromXToY(
           gameLink(
             cls := "glpt",
-            href := s"${routes.Round.watcher(from.gameId, Color.white)}?pov=${u.username}"
+            href := gameUrl(from.gameId)
           ):
             absClientInstant(from.at)
           ,
@@ -253,14 +253,14 @@ final class PerfStatUi(helpers: Helpers)(communityMenu: Context ?=> Frag):
             case Some(to) =>
               gameLink(
                 cls := "glpt",
-                href := s"${routes.Round.watcher(to.gameId, Color.white)}?pov=${u.username}"
+                href := gameUrl(to.gameId)
               ):
                 absClientInstant(to.at)
             case None => tps.now()
         )
       case None => nbsp
 
-  private def resultStreakSideStreak(s: lila.perfStat.Streak, title: Frag => Frag, color: String, u: User)(
+  private def resultStreakSideStreak(s: lila.perfStat.Streak, title: Frag => Frag, color: String, gameUrl: GameId => String)(
       using Translate
   ): Frag =
     div(cls := "streak")(
@@ -270,25 +270,25 @@ final class PerfStatUi(helpers: Helpers)(communityMenu: Context ?=> Frag):
           else "-"
         )
       ),
-      fromTo(s, u)
+      fromTo(s, gameUrl)
     )
 
-  private def resultStreakSide(s: lila.perfStat.Streaks, title: Frag, color: String, u: User)(using
+  private def resultStreakSide(s: lila.perfStat.Streaks, title: Frag, color: String, gameUrl: GameId => String)(using
       Translate
   ): Frag =
     div(
       h2(title),
-      resultStreakSideStreak(s.max, tps.longestStreak(_), color, u),
-      resultStreakSideStreak(s.cur, tps.currentStreak(_), color, u)
+      resultStreakSideStreak(s.max, tps.longestStreak(_), color, gameUrl),
+      resultStreakSideStreak(s.cur, tps.currentStreak(_), color, gameUrl)
     )
 
-  private def resultStreak(streak: lila.perfStat.ResultStreak, u: User)(using Translate): Frag =
+  private def resultStreak(streak: lila.perfStat.ResultStreak, gameUrl: GameId => String)(using Translate): Frag =
     st.section(cls := "resultStreak split")(
-      resultStreakSide(streak.win, tps.winningStreak(), "green", u),
-      resultStreakSide(streak.loss, tps.losingStreak(), "red", u)
+      resultStreakSide(streak.win, tps.winningStreak(), "green", gameUrl),
+      resultStreakSide(streak.loss, tps.losingStreak(), "red", gameUrl)
     )
 
-  private def resultTable(results: lila.perfStat.Results, title: Frag, user: User)(using Translate) =
+  private def resultTable(results: lila.perfStat.Results, title: Frag, gameUrl: GameId => String)(using Translate) =
     div:
       table(
         thead:
@@ -301,25 +301,25 @@ final class PerfStatUi(helpers: Helpers)(communityMenu: Context ?=> Frag):
               td:
                 gameLink(
                   cls := "glpt",
-                  href := s"${routes.Round.watcher(r.gameId, Color.white)}?pov=${user.username}"
+                  href := gameUrl(r.gameId)
                 ):
                   absClientInstant(r.at)
             )
       )
 
-  private def result(stat: PerfStat, user: User)(using Context): Frag =
+  private def result(stat: PerfStat, gameUrl: GameId => String)(using Context): Frag =
     st.section(cls := "result split")(
-      resultTable(stat.bestWins, tps.bestRated(), user),
+      resultTable(stat.bestWins, tps.bestRated(), gameUrl),
       (Granter.opt(_.BoostHunter) || Granter.opt(_.CheatHunter)).option(
         resultTable(
           stat.worstLosses,
           "Worst rated defeats",
-          user
+          gameUrl
         )
       )
     )
 
-  private def playStreakNbStreak(s: lila.perfStat.Streak, title: Frag => Frag, u: User)(using
+  private def playStreakNbStreak(s: lila.perfStat.Streak, title: Frag => Frag, gameUrl: GameId => String)(using
       Translate
   ): Frag =
     div(
@@ -330,42 +330,42 @@ final class PerfStatUi(helpers: Helpers)(communityMenu: Context ?=> Frag):
             else "-"
           )
         ),
-        fromTo(s, u)
+        fromTo(s, gameUrl)
       )
     )
 
-  private def playStreakNbStreaks(streaks: lila.perfStat.Streaks, u: User)(using Translate): Frag =
+  private def playStreakNbStreaks(streaks: lila.perfStat.Streaks, gameUrl: GameId => String)(using Translate): Frag =
     div(cls := "split")(
-      playStreakNbStreak(streaks.max, tps.longestStreak(_), u),
-      playStreakNbStreak(streaks.cur, tps.currentStreak(_), u)
+      playStreakNbStreak(streaks.max, tps.longestStreak(_), gameUrl),
+      playStreakNbStreak(streaks.cur, tps.currentStreak(_), gameUrl)
     )
 
-  private def playStreakNb(playStreak: lila.perfStat.PlayStreak, u: User)(using Translate): Frag =
+  private def playStreakNb(playStreak: lila.perfStat.PlayStreak, gameUrl: GameId => String)(using Translate): Frag =
     st.section(cls := "playStreak")(
       h2(span(title := tps.lessThanOneHour.txt())(tps.gamesInARow())),
-      playStreakNbStreaks(playStreak.nb, u)
+      playStreakNbStreaks(playStreak.nb, gameUrl)
     )
 
-  private def playStreakTimeStreak(s: lila.perfStat.Streak, title: Frag => Frag, u: User)(using
+  private def playStreakTimeStreak(s: lila.perfStat.Streak, title: Frag => Frag, gameUrl: GameId => String)(using
       Translate
   ): Frag =
     div(
       div(cls := "streak")(
         h3(title(translator.duration(s.duration))),
-        fromTo(s, u)
+        fromTo(s, gameUrl)
       )
     )
 
-  private def playStreakTimeStreaks(streaks: lila.perfStat.Streaks, u: User)(using Translate): Frag =
+  private def playStreakTimeStreaks(streaks: lila.perfStat.Streaks, gameUrl: GameId => String)(using Translate): Frag =
     div(cls := "split")(
-      playStreakTimeStreak(streaks.max, tps.longestStreak(_), u),
-      playStreakTimeStreak(streaks.cur, tps.currentStreak(_), u)
+      playStreakTimeStreak(streaks.max, tps.longestStreak(_), gameUrl),
+      playStreakTimeStreak(streaks.cur, tps.currentStreak(_), gameUrl)
     )
 
-  private def playStreakTime(playStreak: lila.perfStat.PlayStreak, u: User)(using Translate): Frag =
+  private def playStreakTime(playStreak: lila.perfStat.PlayStreak, gameUrl: GameId => String)(using Translate): Frag =
     st.section(cls := "playStreak")(
       h2(span(title := tps.lessThanOneHour.txt())(tps.maxTimePlaying())),
-      playStreakTimeStreaks(playStreak.time, u)
+      playStreakTimeStreaks(playStreak.time, gameUrl)
     )
 
   def ratingDistribution(perfType: PerfType, data: List[Int], otherUser: Option[UserWithPerfs])(using

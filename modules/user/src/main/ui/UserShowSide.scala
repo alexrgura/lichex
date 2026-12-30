@@ -37,7 +37,6 @@ final class UserShowSide(helpers: Helpers):
           then
             val other = ctx.isnt(u).option(u.username)
             routes.Puzzle.dashboard(Days(30), "home", other).url
-          else if pk == PerfKey.glinski then routes.User.top(pk).url
           else routes.User.perfStat(u.username, pk).url
         ,
         span(

@@ -7,7 +7,6 @@ import scalalib.HeapSort
 import java.time.Duration
 
 import lila.rating.PerfType
-import lila.rating.PerfType.GamePerf
 
 extension (p: Pov) def loss = p.game.winner.map(_.color != p.color)
 
@@ -24,28 +23,65 @@ case class PerfStat(
     playStreak: PlayStreak
 ):
   def perfKey = perfType.key
-  def agg(pov: Pov) =
-    if !pov.game.finished then this
-    else
-      val thisYear = pov.game.createdAt.isAfter(nowInstant.minusYears(1))
-      copy(
-        highest = RatingAt.agg(highest, pov, 1),
-        lowest = if thisYear then RatingAt.agg(lowest, pov, -1) else lowest,
-        bestWins = if ~pov.win then bestWins.agg(pov, 1) else bestWins,
-        worstLosses = if thisYear && ~pov.loss then worstLosses.agg(pov, -1) else worstLosses,
-        count = count(pov),
-        resultStreak = resultStreak.agg(pov),
-        playStreak = playStreak.agg(pov)
-      )
+  def agg(pov: Pov): PerfStat =
+    if !pov.game.finished then this else agg(PerfStat.GameRecord.fromPov(pov))
+
+  def agg(game: PerfStat.GameRecord): PerfStat =
+    val thisYear = game.startedAt.orElse(game.finishedAt).exists(_.isAfter(nowInstant.minusYears(1)))
+    copy(
+      highest = RatingAt.agg(highest, game, 1),
+      lowest = if thisYear then RatingAt.agg(lowest, game, -1) else lowest,
+      bestWins = if game.win.contains(true) then bestWins.agg(game, 1) else bestWins,
+      worstLosses = if thisYear && game.win.contains(false) then worstLosses.agg(game, -1) else worstLosses,
+      count = count(game),
+      resultStreak = if game.startedAt.isDefined || game.finishedAt.isDefined then resultStreak.agg(game)
+      else resultStreak,
+      playStreak = playStreak.agg(game)
+    )
   def userIds = bestWins.userIds ::: worstLosses.userIds
 
 object PerfStat:
 
   type Getter = (User, PerfType) => Fu[PerfStat]
 
-  def makeId(userId: UserId, perf: GamePerf) = s"$userId/${perf.id}"
+  case class GameRecord(
+      id: GameId,
+      startedAt: Option[Instant],
+      finishedAt: Option[Instant],
+      win: Option[Boolean],
+      stableAfter: Option[IntRating],
+      opponent: Option[UserId],
+      opponentRating: Option[IntRating],
+      rated: Boolean,
+      tournament: Boolean = false,
+      berserk: Boolean = false,
+      seconds: Option[Int] = None,
+      disconnected: Boolean = false
+  ):
+    def from = startedAt.map(GameAt(_, id))
+    def to = finishedAt.map(GameAt(_, id))
 
-  def init(userId: UserId, perf: GamePerf) =
+  object GameRecord:
+    def fromPov(pov: Pov): GameRecord =
+      val game = pov.game
+      GameRecord(
+        game.id,
+        game.createdAt.some,
+        game.movedAt.some,
+        pov.win,
+        pov.player.stableRatingAfter,
+        pov.opponent.userId.ifTrue(game.bothPlayersHaveMoved),
+        pov.opponent.stableRating,
+        game.rated.yes,
+        game.isTournament,
+        pov.player.berserk,
+        game.durationSeconds,
+        pov.loss.contains(true) && game.status == chess.Status.Timeout
+      )
+
+  def makeId(userId: UserId, perf: PerfType) = s"$userId/${perf.id}"
+
+  def init(userId: UserId, perf: PerfType) =
     PerfStat(
       id = makeId(userId, perf),
       userId = userId,
@@ -60,22 +96,22 @@ object PerfStat:
     )
 
 case class ResultStreak(win: Streaks, loss: Streaks):
-  def agg(pov: Pov) =
+  def agg(game: PerfStat.GameRecord) =
     copy(
-      win = win.continueOrReset(~pov.win, pov)(1),
-      loss = loss.continueOrReset(~pov.loss, pov)(1)
+      win = win.continueOrReset(game.win.contains(true), game)(1),
+      loss = loss.continueOrReset(game.win.contains(false), game)(1)
     )
 
 case class PlayStreak(nb: Streaks, time: Streaks, lastDate: Option[Instant]):
-  def agg(pov: Pov) =
-    pov.game.durationSeconds.fold(this) { seconds =>
-      val cont = seconds < 3 * 60 * 60 && isContinued(pov.game.createdAt)
+  def agg(game: PerfStat.GameRecord) =
+    (game.seconds, game.startedAt).mapN { (seconds, started) =>
+      val cont = seconds < 3 * 60 * 60 && isContinued(started)
       copy(
-        nb = nb.continueOrStart(cont, pov)(1),
-        time = time.continueOrStart(cont, pov)(seconds),
-        lastDate = pov.game.movedAt.some
+        nb = nb.continueOrStart(cont, game)(1),
+        time = time.continueOrStart(cont, game)(seconds),
+        lastDate = game.finishedAt
       )
-    }
+    }.getOrElse(this)
   def checkCurrent =
     if isContinued(nowInstant) then this
     else copy(nb = nb.reset, time = time.reset)
@@ -86,27 +122,23 @@ object PlayStreak:
   val expirationMinutes = 60
 
 case class Streaks(cur: Streak, max: Streak):
-  def continueOrReset(cont: Boolean, pov: Pov)(v: Int) =
-    copy(cur = cur.continueOrReset(cont, pov)(v)).setMax
-  def continueOrStart(cont: Boolean, pov: Pov)(v: Int) =
-    copy(cur = cur.continueOrStart(cont, pov)(v)).setMax
+  def continueOrReset(cont: Boolean, game: PerfStat.GameRecord)(v: Int) =
+    copy(cur = cur.continueOrReset(cont, game)(v)).setMax
+  def continueOrStart(cont: Boolean, game: PerfStat.GameRecord)(v: Int) =
+    copy(cur = cur.continueOrStart(cont, game)(v)).setMax
   def reset = copy(cur = Streak.init)
   private def setMax = copy(max = if cur.v >= max.v then cur else max)
 object Streaks:
   val init = Streaks(Streak.init, Streak.init)
 case class Streak(v: Int, from: Option[GameAt], to: Option[GameAt]):
-  def continueOrReset(cont: Boolean, pov: Pov)(v: Int) =
-    if cont then inc(pov, v) else Streak.init
-  def continueOrStart(cont: Boolean, pov: Pov)(v: Int) =
-    if cont then inc(pov, v)
+  def continueOrReset(cont: Boolean, game: PerfStat.GameRecord)(v: Int) =
+    if cont then inc(game, v) else Streak.init
+  def continueOrStart(cont: Boolean, game: PerfStat.GameRecord)(v: Int) =
+    if cont then inc(game, v)
     else
-      val at = GameAt(pov.game.createdAt, pov.gameId).some
-      val end = GameAt(pov.game.movedAt, pov.gameId).some
-      Streak(v, at, end)
-  private def inc(pov: Pov, by: Int) =
-    val at = GameAt(pov.game.createdAt, pov.gameId).some
-    val end = GameAt(pov.game.movedAt, pov.gameId).some
-    Streak(v + by, from.orElse(at), end)
+      Streak(v, game.from, game.to)
+  private def inc(game: PerfStat.GameRecord, by: Int) =
+    Streak(v + by, from.orElse(game.from), game.to)
   def duration = Duration.ofSeconds(v)
 object Streak:
   val init = Streak(0, none, none)
@@ -123,22 +155,19 @@ case class Count(
     seconds: Int,
     disconnects: Int
 ):
-  def apply(pov: Pov) =
+  def apply(game: PerfStat.GameRecord) =
+    def one(value: Boolean) = if value then 1 else 0
     copy(
       all = all + 1,
-      rated = rated + (if pov.game.rated.yes then 1 else 0),
-      win = win + (if pov.win.contains(true) then 1 else 0),
-      loss = loss + (if pov.win.contains(false) then 1 else 0),
-      draw = draw + (if pov.win.isEmpty then 1 else 0),
-      tour = tour + (if pov.game.isTournament then 1 else 0),
-      berserk = berserk + (if pov.player.berserk then 1 else 0),
-      opAvg = pov.opponent.stableRating.fold(opAvg)(r => opAvg.agg(r.value)),
-      seconds = seconds + (pov.game.durationSeconds match
-        case Some(s) if s <= 3 * 60 * 60 => s
-        case _ => 0),
-      disconnects = disconnects + {
-        if ~pov.loss && pov.game.status == chess.Status.Timeout then 1 else 0
-      }
+      rated = rated + one(game.rated),
+      win = win + one(game.win.contains(true)),
+      loss = loss + one(game.win.contains(false)),
+      draw = draw + one(game.win.isEmpty),
+      tour = tour + one(game.tournament),
+      berserk = berserk + one(game.berserk),
+      opAvg = game.opponentRating.fold(opAvg)(r => opAvg.agg(r.value)),
+      seconds = seconds + game.seconds.filter(_ <= 3 * 60 * 60).getOrElse(0),
+      disconnects = disconnects + one(game.disconnected)
     )
   def duration = Duration.ofSeconds(seconds)
 object Count:
@@ -168,31 +197,30 @@ object GameAt:
 
 case class RatingAt(int: IntRating, at: Instant, gameId: GameId)
 object RatingAt:
-  def agg(cur: Option[RatingAt], pov: Pov, comp: Int) =
-    pov.player.stableRatingAfter
+  def agg(cur: Option[RatingAt], game: PerfStat.GameRecord, comp: Int) =
+    game.stableAfter
       .filter: r =>
         cur.forall: c =>
           r.value.compare(c.int.value) == comp
-      .map:
-        RatingAt(_, pov.game.movedAt, pov.gameId)
+      .flatMap(rating => game.finishedAt.map(RatingAt(rating, _, game.id)))
       .orElse(cur)
 
 case class Result(@Key("opInt") opRating: IntRating, opId: UserId, at: Instant, gameId: GameId)
 
 case class Results(results: List[Result]):
-  def agg(pov: Pov, comp: Int) = {
+  def agg(game: PerfStat.GameRecord, comp: Int) = {
     for
-      opId <- pov.opponent.userId
-      opInt <- pov.opponent.stableRating
-      if pov.game.rated.yes
-      if pov.game.bothPlayersHaveMoved
+      opId <- game.opponent
+      opInt <- game.opponentRating
+      date <- game.finishedAt
+      if game.rated
     yield Results(
       HeapSort.topN(
         Result(
           opInt,
           opId,
-          pov.game.movedAt,
-          pov.gameId
+          date,
+          game.id
         ) :: results,
         Results.nb
       )(using Ordering.by[Result, Int](_.opRating.value * comp))

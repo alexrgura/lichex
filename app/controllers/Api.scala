@@ -249,10 +249,11 @@ final class Api(env: Env, gameC: => Game) extends LilaController(env):
       else ApiMoveStreamGlobalConcurrencyLimitPerIP.use(source)(jsOptToNdJson)
 
   def perfStat(username: UserStr, perfKey: PerfKey) = AnonOrScoped(): ctx ?=>
-    env.perfStat.api
-      .data(username, perfKey, computeIfNeeded = ctx.is(username))
-      .map:
-        _.fold[ApiResult](ApiResult.NoData)(data => ApiResult.Data(env.perfStat.jsonView(data)))
+    val data = if perfKey == PerfKey.glinski then
+      env.profileGameHistory.performance(username, ctx.userId).map(_.map(_.data))
+    else env.perfStat.api.data(username, perfKey, computeIfNeeded = ctx.is(username))
+    data
+      .map(_.fold[ApiResult](ApiResult.NoData)(stat => ApiResult.Data(env.perfStat.jsonView(stat))))
       .map(toHttp)
 
   def mobileGames = Scoped(_.Web.Mobile, _.Web.Takex3) { _ ?=> _ ?=>

@@ -125,17 +125,25 @@ final class GameUi(helpers: Helpers):
       case None if game.playedPlies.turn.white => trans.site.whiteDidntMove
       case None => trans.site.blackDidntMove
 
+  def finishLabel(status: chess.Status, loser: Color)(using Translate): String =
+    import chess.Status as S
+    (status match
+      case S.Mate => trans.site.checkmate
+      case S.Stalemate => trans.site.stalemate
+      case S.Resign => if loser.white then trans.site.whiteResigned else trans.site.blackResigned
+      case S.Outoftime => if loser.white then trans.site.whiteRanOutOfTime else trans.site.blackRanOutOfTime
+      case S.Draw => trans.site.drawByMutualAgreement
+      case _ => trans.site.finished
+    ).txt()
+
   def gameEndStatus(game: Game)(using Translate): String =
     import chess.{ White, Black, Status as S }
     import lila.game.GameExt.drawReason
     game.status match
       case S.Aborted => abortReason(game).txt()
-      case S.Mate => trans.site.checkmate.txt()
-      case S.Resign =>
-        (if game.loser.exists(_.color.white) then trans.site.whiteResigned else trans.site.blackResigned)
-          .txt()
+      case S.Mate | S.Stalemate | S.Resign =>
+        finishLabel(game.status, Color.fromWhite(game.loser.exists(_.color.white)))
       case S.UnknownFinish => trans.site.finished.txt()
-      case S.Stalemate => trans.site.stalemate.txt()
       case S.Timeout =>
         (game.loser, game.turnColor) match
           case (Some(p), _) if p.color.white => trans.site.whiteLeftTheGame.txt()
@@ -155,11 +163,7 @@ final class GameUi(helpers: Helpers):
       case S.InsufficientMaterialClaim =>
         trans.site.drawClaimed.txt() + " • " + trans.site.insufficientMaterial.txt()
       case S.Outoftime =>
-        (game.turnColor, game.loser) match
-          case (White, Some(_)) => trans.site.whiteRanOutOfTime.txt()
-          case (White, None) => trans.site.whiteRanOutOfTime.txt() + " • " + trans.site.draw.txt()
-          case (Black, Some(_)) => trans.site.blackRanOutOfTime.txt()
-          case (Black, None) => trans.site.blackRanOutOfTime.txt() + " • " + trans.site.draw.txt()
+        finishLabel(S.Outoftime, game.turnColor) + game.loser.isEmpty.so(" • " + trans.site.draw.txt())
       case S.NoStart =>
         if game.loser.exists(_.color.white) then trans.site.whiteDidntMove.txt()
         else trans.site.blackDidntMove.txt()
@@ -342,19 +346,7 @@ final class GameUi(helpers: Helpers):
           .flatMap: uid =>
             player.rating.map((uid, _))
           .map: (userId, rating) =>
-            frag(
-              userIdLink(userId.some, withOnline = false),
-              br,
-              player.berserk.option(berserkIconSpan),
-              ctx.pref.showRatings.option(
-                frag(
-                  rating,
-                  player.provisional.yes.option("?"),
-                  player.ratingDiff.map: d =>
-                    frag(" ", showRatingDiff(d))
-                )
-              )
-            )
+            ratedPlayer(userId, rating, player.provisional.yes, player.ratingDiff, player.berserk)
           .getOrElse:
             player.aiLevel
               .map: level =>
@@ -366,6 +358,22 @@ final class GameUi(helpers: Helpers):
                     rating.map:
                       frag(br, _)
                   )
+
+    def ratedPlayer(
+        user: UserId,
+        rating: chess.IntRating,
+        provisional: Boolean,
+        diff: Option[chess.rating.IntRatingDiff],
+        berserk: Boolean = false
+    )(using ctx: Context): Frag =
+      frag(
+        userIdLink(user.some, withOnline = false),
+        br,
+        berserk.option(berserkIconSpan),
+        ctx.pref.showRatings.option(
+          frag(rating, provisional.option("?"), diff.map(d => frag(" ", showRatingDiff(d))))
+        )
+      )
 
     private def opening(g: Game) =
       div(cls := "opening")(
@@ -384,19 +392,24 @@ final class GameUi(helpers: Helpers):
         )
       )
 
-    private def result(g: Game, as: Option[Player])(using Context) = div(cls := "result")(
-      if g.isBeingPlayed then trans.site.playingRightNow()
-      else if g.finishedOrAborted then
-        span(cls := g.winner.flatMap(w => as.map(p => if p == w then "win" else "loss")))(
-          gameEndStatus(g),
-          g.winner.map: winner =>
+    private def result(g: Game, as: Option[Player])(using Context) =
+      if g.finishedOrAborted then finishedResult(gameEndStatus(g), g.winner.map(_.color), as.map(_.color))
+      else div(cls := "result")(
+        if g.isBeingPlayed then trans.site.playingRightNow()
+        else g.turnColor.fold(trans.site.whitePlays(), trans.site.blackPlays())
+      )
+
+    def finishedResult(label: String, winner: Option[Color], as: Option[Color])(using Translate): Frag =
+      div(cls := "result")(
+        span(cls := winner.flatMap(w => as.map(c => if c == w then "win" else "loss")))(
+          label,
+          winner.map: color =>
             frag(
               span(" • ")(cls := "separator"),
-              winner.color.fold(trans.site.whiteIsVictorious(), trans.site.blackIsVictorious())
+              color.fold(trans.site.whiteIsVictorious(), trans.site.blackIsVictorious())
             )
         )
-      else g.turnColor.fold(trans.site.whitePlays(), trans.site.blackPlays())
-    )
+      )
 
     def showClock(game: Game)(using Context) =
       game.clock

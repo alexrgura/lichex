@@ -208,7 +208,7 @@ function setupWaiting(id: string, status: HTMLElement, root: HTMLElement): void 
   void refresh();
 }
 
-const computerName = (level: number) => `HexChess Zero level ${level}`;
+const computerName = (level: number) => i18n.site.aiNameLevelAiLevel('HexChess Zero', level);
 
 function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
   const endpoint = `/hex/games/${id}`;

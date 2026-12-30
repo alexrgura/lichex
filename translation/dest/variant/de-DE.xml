@@ -20,4 +20,6 @@
   <string name="crazyhouseTitle">Geschlagene Figuren können, statt eines regulären Zuges, auf das Brett zurückgebracht werden.</string>
   <string name="fromPosition">Von Stellung</string>
   <string name="fromPositionTitle">Standardschach mit einer selbstgewählten Stellung</string>
+  <string name="glinski">Glińskis Hexagonalschach</string>
+  <string name="glinskiTitle">Schach auf einem sechseckigen Brett mit 91 Feldern und drei Läufern pro Seite</string>
 </resources>

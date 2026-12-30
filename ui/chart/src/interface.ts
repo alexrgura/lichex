@@ -60,7 +60,7 @@ export interface DistributionData {
   otherRating: number | null;
 }
 
-export type PerfOrPuzzle = Perf | 'puzzle';
+export type PerfOrPuzzle = Perf | 'puzzle' | 'glinski';
 
 export interface PerfRatingHistory {
   name: PerfOrPuzzle;

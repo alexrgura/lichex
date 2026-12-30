@@ -4,6 +4,9 @@ package mashup
 import play.api.data.FormBinding
 import play.api.i18n.Lang
 import play.api.mvc.Request
+import play.api.libs.json.{ JsArray, Json }
+import reactivemongo.api.Cursor
+import scalalib.json.SafeJsonStr
 import scalalib.paginator.Paginator
 
 import lila.app.hex.HexGames
@@ -11,12 +14,17 @@ import lila.core.game.Game
 import lila.core.user.User
 import lila.db.dsl.{ *, given }
 import lila.game.{ GameFilter, Query }
+import lila.perfStat.{ PerfStat, PerfStatData }
+import lila.rating.PerfType
+import lila.rating.Perf.given
+import lila.rating.Glicko.glickoHandler
 
 final class ProfileGameHistory(
     hexGames: HexGames,
     gameRepo: lila.game.GameRepo,
     standard: GameFilterMenu.PaginatorBuilder,
-    gameProxyRepo: lila.round.GameProxyRepo
+    gameProxyRepo: lila.round.GameProxyRepo,
+    perfStatApi: lila.perfStat.PerfStatApi
 )(using Executor):
   import ProfileGameHistory.*
 
@@ -44,6 +52,30 @@ final class ProfileGameHistory(
       else List(GameFilter.all)
       filters.parallel(filter => games.countSel(hexFilter(user, viewer, filter)).map(filter -> _))
         .map(pairs => Counts(pairs.toMap))
+
+  def performance(username: UserStr, viewer: Option[UserId])(using Option[Me]): Fu[Option[Performance]] =
+    hexGames.enabled.so:
+      perfStatApi.visibleUser(username, PerfKey.glinski).flatMap(_.traverse { user =>
+        val init = PerfStat.init(user.id, PerfType.Glinski)
+        val filter = hexFilter(user.id, viewer, GameFilter.all)
+        val projection = bdoc(
+          "accounts" -> true,
+          "archive" -> true,
+          "archiveAt" -> true,
+          "createdAt" -> true,
+          "ratingStart" -> true,
+          "ratingProvisional" -> true,
+          "ratingResult" -> true
+        )
+        val records = games.find(filter, projection.some).sort(bdoc("archiveAt" -> 1, "_id" -> 1))
+          .cursor[Bdoc]().foldWhile(PerformanceDigest(init, Map.empty)) { (digest, doc) =>
+            Cursor.Cont(digest.add(doc, user.id))
+          }
+        records.zip(hexGames.perf(user.id)).flatMap { (digest, perf) =>
+          val updated = user.copy(perfs = user.perfs.copy(glinski = perf))
+          perfStatApi.decorate(updated, digest.stats).map(data => Performance(data, digest.points))
+        }
+      })
 
   def page(
       user: User,
@@ -112,10 +144,73 @@ object ProfileGameHistory:
     val empty = Counts(Map.empty)
     given alleycats.Zero[Counts] = alleycats.Zero(empty)
 
+  final case class Performance(data: PerfStatData, points: JsArray):
+    def chart: Option[SafeJsonStr] = Option.when(points.value.nonEmpty):
+      scalalib.json.Json.safeStringify(Json.arr(Json.obj("name" -> PerfKey.glinski.value, "points" -> points)))
+
+  private case class PerformanceDigest(
+      stats: PerfStat,
+      days: Map[java.time.LocalDate, (Int, chess.IntRating)]
+  ):
+    def add(doc: Bdoc, user: UserId): PerformanceDigest =
+      val players = HexGames.accounts(doc)
+      val color = chess.Color.fromWhite(players.white.contains(user))
+      val side = color.name
+      val opponent = !color
+      val archive = doc.getAsOpt[Bdoc]("archive").get
+      val id = GameId(doc.getAsOpt[String]("_id").get)
+      val end = ratingRecord(doc, "ratingResult", color)
+      val started = doc.getAsOpt[Instant]("createdAt")
+      val finished = archive.getAsOpt[Instant]("finishedAt").orElse(end.flatMap(_.latest))
+      val duration = for
+        from <- started
+        to <- archive.getAsOpt[Instant]("finishedAt")
+        seconds = java.time.Duration.between(from, to).getSeconds
+        if seconds >= 0 && seconds <= Int.MaxValue
+      yield seconds.toInt
+      val game = PerfStat.GameRecord(
+        id,
+        started,
+        finished.orElse(doc.getAsOpt[Instant]("archiveAt").filter(_ != java.time.Instant.EPOCH)),
+        archive.getAsOpt[String]("winner").map(_ == side),
+        end.filter(_ => GameRating.read(doc, color).exists(!_.provisional)).map(_.intRating),
+        players(opponent),
+        GameRating.read(doc, opponent).filterNot(_.provisional).map(_.rating),
+        archive.getAsOpt[Boolean]("rated").contains(true),
+        seconds = duration
+      )
+      val points = end.flatMap(p => p.latest.map(at => at.date -> (p.nb -> p.intRating))) match
+        case Some((date, value)) if days.get(date).forall(_._1 < value._1) => days.updated(date, value)
+        case _ => days
+      copy(stats = stats.agg(game), days = points)
+
+    def points: JsArray = JsArray(days.toList.sortBy(_._1.toEpochDay).map { (date, value) =>
+      Json.arr(date.getYear, date.getMonthValue - 1, date.getDayOfMonth, value._2.value)
+    })
+
+  private def ratingRecord(doc: Bdoc, field: String, side: chess.Color) =
+    doc.getAsOpt[Bdoc](field).flatMap(_.getAsOpt[lila.core.perf.Perf](side.name))
+
+  private def storedProvisional(doc: Bdoc, field: String, side: chess.Color) =
+    doc.getAsOpt[Bdoc](field).flatMap(_.getAsOpt[Bdoc](side.name))
+      .flatMap(_.getAsOpt[chess.rating.glicko.Glicko]("gl")).forall(_.provisional.yes)
+
+  final case class GameRating(rating: chess.IntRating, provisional: Boolean, diff: Option[chess.rating.IntRatingDiff])
+
+  object GameRating:
+    def read(doc: Bdoc, side: chess.Color): Option[GameRating] =
+      ratingRecord(doc, "ratingStart", side).map { perf =>
+        val provisional = doc.getAsOpt[Bdoc]("ratingProvisional").flatMap(_.getAsOpt[Boolean](side.name))
+          .getOrElse(storedProvisional(doc, "ratingStart", side))
+        val diff = doc.getAsOpt[Bdoc]("ratingResult").flatMap(_.getAsOpt[Int](s"${side.name}Diff"))
+        GameRating(perf.intRating, provisional, diff.map(chess.rating.IntRatingDiff.apply))
+      }
+
   final case class Archived(
       id: String,
       date: Option[Instant],
       accounts: chess.ByColor[Option[UserId]],
+      ratings: chess.ByColor[Option[GameRating]],
       clock: Option[String],
       position: String,
       status: String,
@@ -144,6 +239,7 @@ object ProfileGameHistory:
           id,
           doc.getAsOpt[Instant]("archiveAt").filter(_ != java.time.Instant.EPOCH),
           HexGames.accounts(doc),
+          chess.ByColor(GameRating.read(doc, chess.Color.White), GameRating.read(doc, chess.Color.Black)),
           clock,
           position,
           status,

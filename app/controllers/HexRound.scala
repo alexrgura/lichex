@@ -183,7 +183,7 @@ final class HexRound(env: Env) extends LilaController(env):
       val clock = Clock.initial(math.round(minutes * 60_000), increment * 1000L)
       val players = chess.ByColor(ctx.userId.ifTrue(homeColor == "white"), ctx.userId.ifTrue(homeColor == "black"))
       val doc = newGame(id, white, black, guest, joined = ai.isDefined, clock, ai) ++ accountFields(players)
-      games.insert.one(doc).map: _ =>
+      env.hexGames.ratingSnapshotFields(players).flatMap(fields => games.insert.one(doc ++ fields)).map: _ =>
         val (hostSeat, invite) = if homeColor == "white" then white -> black else black -> white
         noStore(Created(Json.obj(
           "id" -> id,
@@ -276,7 +276,7 @@ final class HexRound(env: Env) extends LilaController(env):
         val revision = doc.getAsOpt[Int]("revision").get
         val timeout = status == "timeout" && doc.getAsOpt[String]("ended").isEmpty
         val archive = if doc.getAsOpt[Bdoc]("archive").isDefined then bdoc()
-          else archiveFields(doc, status, winner, legacyDate(doc))
+          else archiveFields(doc, status, winner, legacyDate(doc), Option.when(timeout)(nowInstant))
         val fields = if timeout then
           archive ++ bdoc("ended" -> status, "winner" -> winner, "revision" -> (revision + 1)) ++
             clock.fold(bdoc())(c => bdoc("clock" -> c.freeze(position.turn, now).document))
@@ -312,10 +312,13 @@ final class HexRound(env: Env) extends LilaController(env):
           val players = accounts(doc).mapWithColor { (color, id) =>
             if color.name == guestColor(doc) then ctx.userId.orElse(id) else id
           }
-          games.update.one(
-            bdoc("_id" -> id, "joined" -> false, "cancelled" -> bdoc("$ne" -> true)),
-            bdoc("$set" -> (bdoc("joined" -> true) ++ accountFields(players)))
-          ).map(result =>
+          ctx.userId.traverse(env.hexGames.joinRatingFields(chess.Color.fromWhite(guestColor(doc) == "white"), _))
+            .flatMap(fields =>
+              games.update.one(
+                bdoc("_id" -> id, "joined" -> false, "cancelled" -> bdoc("$ne" -> true)),
+                bdoc("$set" -> (bdoc("joined" -> true) ++ accountFields(players) ++ fields.getOrElse(bdoc())))
+              )
+            ).map(result =>
             if result.n == 1 || doc.getAsOpt[Boolean]("joined").contains(true) then NoContent
             else Conflict("Challenge is no longer available")
           )
@@ -407,7 +410,7 @@ final class HexRound(env: Env) extends LilaController(env):
         val terminal = if ended then
           val winner = Some(position.turn)
           bdoc("ended" -> status, "winner" -> winner) ++
-            archiveFields(doc, status, winner, doc.getAsOpt[Instant]("createdAt"))
+            archiveFields(doc, status, winner, doc.getAsOpt[Instant]("createdAt"), Some(nowInstant))
         else bdoc()
         val patch = bdoc(
           "position" -> Json.stringify(Json.toJson(next)),
@@ -509,7 +512,7 @@ final class HexRound(env: Env) extends LilaController(env):
                   .fold(fields)(c => fields ++ bdoc("clock" -> c.freeze(position.turn, now).document))
                 val ratingDue = Option.when(ended.isDefined && !opening && ratedPlayers(doc).isDefined)(now)
                 val archive = ended.filter(finishedStatuses).fold(bdoc()) { status =>
-                  archiveFields(doc, status, fields.getAsOpt[String]("winner"), doc.getAsOpt[Instant]("createdAt"))
+                  archiveFields(doc, status, fields.getAsOpt[String]("winner"), doc.getAsOpt[Instant]("createdAt"), Some(nowInstant))
                 }
                 val patch = bdoc("$set" -> (frozen ++ archive ++ bdoc("revision" -> (revision + 1), "ratingDue" -> ratingDue)))
                 val update = if ended.isDefined && ratingDue.isEmpty then
@@ -639,10 +642,11 @@ final class HexRound(env: Env) extends LilaController(env):
                 val next = lobbyHost(doc).fold(round)(host =>
                   round ++ bdoc("lobbyHost" -> host, "lobbyGuestName" -> doc.getAsOpt[String]("lobbyGuestName"))
                 )
-                val rematchAccounts = accountFields(chess.ByColor(participants.black, participants.white))
+                val rematchPlayers = chess.ByColor(participants.black, participants.white)
+                val rematchAccounts = accountFields(rematchPlayers)
                 val link = bdoc("id" -> nextId, "white" -> white, "black" -> black)
                 // Publish the rematch only after the new round exists. A competing request may win the revision.
-                val rating = ratedPlayers(doc).fold(fuccess(bdoc())) { players =>
+                val rating = ratedPlayers(doc).fold(env.hexGames.ratingSnapshotFields(rematchPlayers)) { players =>
                   settleGame(doc).flatMap(_ => env.hexGames.ratedFields(chess.ByColor(players.black, players.white)))
                 }
                 rating.flatMap(fields => games.insert.one(next ++ rematchAccounts ++ fields)).flatMap: _ =>
@@ -749,9 +753,7 @@ final class HexRound(env: Env) extends LilaController(env):
     val status = result(doc, position, clock, now)
     val active = status == "playing"
     val moves = if active && color.contains(position.turn) then Glinski.destinations(position) else Map.empty[String, List[String]]
-    val winner =
-      if status == "checkmate" || status == "timeout" then Some(Glinski.opposite(position.turn))
-      else doc.getAsOpt[String]("winner")
+    val winner = winnerOf(doc, position, status)
     val rematch = for
       ownColor <- color
       link <- doc.getAsOpt[Bdoc]("rematch")
@@ -775,7 +777,8 @@ final class HexRound(env: Env) extends LilaController(env):
         start.getAsOpt[lila.core.perf.Perf](side).map { rating =>
           side -> Json.obj(
             "rating" -> rating.intRating.value,
-            "provisional" -> rating.provisional.yes,
+            "provisional" -> doc.getAsOpt[Bdoc]("ratingProvisional")
+              .flatMap(_.getAsOpt[Boolean](side)).getOrElse(rating.provisional.yes),
             "diff" -> ratingResult.flatMap(_.getAsOpt[Int](s"${side}Diff"))
           )
         }

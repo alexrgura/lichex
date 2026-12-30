@@ -20,4 +20,6 @@
   <string name="crazyhouseTitle">Au lieu de bouger une pièce, vous pouvez replacer sur l\'échiquier une pièce capturée.</string>
   <string name="fromPosition">À partir d\'une position</string>
   <string name="fromPositionTitle">Échecs standard à partir d\'une position personnalisée</string>
+  <string name="glinski">Échecs hexagonaux de Gliński</string>
+  <string name="glinskiTitle">Échecs sur un plateau hexagonal de 91 cases, avec trois fous par camp</string>
 </resources>

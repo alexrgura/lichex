@@ -72,6 +72,8 @@ const styles: ChartPerf[] = [
   { color: '#0072B2', borderDash: longDash, symbol: 'triangle' }, //  Puzzle
 ];
 
+const glinskiStyle: ChartPerf = { color: '#8459a6', borderDash: shortDash, symbol: 'rectRounded' };
+
 const oneDay = 24 * 60 * 60 * 1000;
 
 const dateFormat = memoize(() =>
@@ -352,12 +354,17 @@ function makeDatasets(step: number, { data, singlePerfName }: Opts, singlePerfIn
       ts: getDate(r),
       rating: r[3],
     }));
-    const perfStyle = styles.filter(indexFilter)[i];
+    const perfStyle = serie.name === 'glinski' ? glinskiStyle : styles.filter(indexFilter)[i];
     const data = smoothDates(originalDatesAndRatings, step, startDate.valueOf());
     return {
       indexAxis: 'x',
       type: 'line',
-      label: serie.name === 'puzzle' ? i18n.site.puzzles : perfName(serie.name),
+      label:
+        serie.name === 'puzzle'
+          ? i18n.site.puzzles
+          : serie.name === 'glinski'
+            ? i18n.variant.glinski
+            : perfName(serie.name),
       borderColor: perfStyle.color,
       baseColor: perfStyle.color,
       perfKey: serie.name,

@@ -123,7 +123,7 @@ final class Env(
   val userInfo = wire[mashup.UserInfo.UserInfoApi]
   val teamInfo = wire[mashup.TeamInfoApi]
   val gamePaginator = wire[mashup.GameFilterMenu.PaginatorBuilder]
-  val profileGameHistory = mashup.ProfileGameHistory(hexGames, game.gameRepo, gamePaginator, round.proxyRepo)
+  val profileGameHistory = mashup.ProfileGameHistory(hexGames, game.gameRepo, gamePaginator, round.proxyRepo, perfStat.api)
   val homeCache = wire[http.HomeCache]
 
   lila.common.Bus.sub[lila.tv.RenderFeaturedJs]:

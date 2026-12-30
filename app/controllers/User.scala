@@ -559,21 +559,31 @@ final class User(
   def perfStat(username: UserStr, perfKey: PerfKey) = Open: _ ?=>
     val canCompute = req.client.isHuman && ctx.isAuth
     userShowLimit(1, rateLimited):
-      Found(env.perfStat.api.data(username, perfKey, computeIfNeeded = canCompute)): data =>
-        negotiate(
-          Ok.async:
-            env.history
-              .ratingChartApi(data.user.user, computeIfNeeded = canCompute)
-              .map(views.user.perfStatPage(data, _))
-          ,
-          JsonOk: // lichobile only
-            getBool("graph")
-              .optionFu:
-                env.history.ratingChartApi.singlePerf(data.user.user, data.stat.perfType.key)
-              .map: graph =>
-                env.perfStat.jsonView(data).add("graph", graph)
-          .map(_.privateCache(1.minute))
-        )
+      if perfKey == PerfKey.glinski then
+        Found(env.profileGameHistory.performance(username, ctx.userId)): performance =>
+          negotiate(
+            Ok.page(views.user.perfStatPage(performance.data, performance.chart.ifTrue(ctx.pref.showRatings))),
+            fuccess(JsonOk(env.perfStat.jsonView(performance.data)
+              .add("graph", getBool("graph").option(performance.points))).privateCache(1.minute))
+          )
+      else nativePerfStat(username, perfKey, canCompute)
+
+  private def nativePerfStat(username: UserStr, perfKey: PerfKey, canCompute: Boolean)(using Context): Fu[Result] =
+    Found(env.perfStat.api.data(username, perfKey, computeIfNeeded = canCompute)): data =>
+      negotiate(
+        Ok.async:
+          env.history
+            .ratingChartApi(data.user.user, computeIfNeeded = canCompute)
+            .map(views.user.perfStatPage(data, _))
+        ,
+        JsonOk: // lichobile only
+          getBool("graph")
+            .optionFu:
+              env.history.ratingChartApi.singlePerf(data.user.user, data.stat.perfType.key)
+            .map: graph =>
+              env.perfStat.jsonView(data).add("graph", graph)
+        .map(_.privateCache(1.minute))
+      )
 
   def autocomplete = OpenOrScoped(): ctx ?=>
     NoTor:
