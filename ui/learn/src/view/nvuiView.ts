@@ -9,7 +9,7 @@ import { selectSound, borderSound, errorSound } from 'lib/nvui/sound';
 import { type VNode, bind, onInsert, hl } from 'lib/view';
 
 import type { LearnCtrl } from '../ctrl';
-import { hashHref, hashNavigate } from '../hashRouting';
+import { hashNavigate } from '../hashRouting';
 import type { LearnNvuiContext } from '../learn.nvui';
 import type { LevelCtrl } from '../levelCtrl';
 import type { RunCtrl } from '../run/runCtrl';
@@ -33,14 +33,18 @@ function renderMap(ctrl: LearnCtrl): VNode[] {
     hl('h1', `${i18n.learn.learnChess} ${i18n.learn.byPlaying}`),
     ...categs.map(categ =>
       hl('section', [
-        hl('h2', categ.name),
+        hl('h2', ctrl.sideCtrl.categoryName(categ.key, categ.name)),
         hl(
           'ul',
           categ.stages.map(stage => {
             const [done, total] = ctrl.stageProgress(stage);
             const status = ctrl.isStageIdComplete(stage.id) ? 'complete' : `${done} / ${total}`;
             return hl('li', [
-              hl('a', { attrs: { href: hashHref(stage.id) } }, `${stage.title} — ${stage.subtitle}`),
+              hl(
+                'a',
+                { attrs: { href: ctrl.sideCtrl.stageLink(stage) } },
+                `${stage.title} — ${ctrl.sideCtrl.glinskiPiece(stage)?.rule ?? stage.subtitle}`,
+              ),
               ` (${status})`,
             ]);
           }),

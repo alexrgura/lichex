@@ -69,6 +69,8 @@ object HexFen:
       case _ => None
     }
 
+  def cell(name: String): Option[Cell] = squares.get(name)
+
   def readMove(text: String): Option[Move] = text match
     case engineMove(from, to, promotion) =>
       for

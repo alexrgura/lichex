@@ -12,6 +12,7 @@ import { Coords } from 'lib/prefs';
 import { pubsub } from 'lib/pubsub';
 
 import { LearnCtrl } from './ctrl';
+import { redirectGlinski, type GlinskiPieces } from './hashRouting';
 import storage, { type Storage } from './storage';
 import { view } from './view';
 
@@ -35,6 +36,7 @@ export interface LearnOpts {
   stageId: number | null;
   levelId: number | null;
   route?: string;
+  glinskiPieces?: GlinskiPieces;
   pref: LearnPrefs;
 }
 
@@ -46,15 +48,18 @@ export interface LearnPrefs {
 
 interface LearnServerOpts {
   data?: LearnProgress;
+  glinskiPieces?: GlinskiPieces;
   pref: LearnPrefs;
 }
 
-export async function initModule({ data, pref }: LearnServerOpts) {
+export async function initModule({ data, pref, glinskiPieces }: LearnServerOpts) {
+  if (redirectGlinski(glinskiPieces)) return {};
   const _storage = storage(data);
   const opts: LearnOpts = {
     storage: _storage,
     stageId: null,
     levelId: null,
+    glinskiPieces,
     pref,
   };
   const ctrl = new LearnCtrl(opts, redraw);

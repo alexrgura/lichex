@@ -5,3 +5,22 @@
 @import 'screen';
 @import 'side-map';
 @import 'side-home';
+
+.learn--hex {
+  #hex-learn-board {
+    align-self: start;
+  }
+
+  .hex-learn__controls,
+  .hex-learn__promotion,
+  .hex-learn__levels {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    padding: 0.75rem;
+  }
+
+  [hidden] {
+    display: none;
+  }
+}

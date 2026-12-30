@@ -240,4 +240,16 @@ in two moves!</string>
   <string name="backToMenu">Back to menu</string>
   <string name="puzzleFailed">Puzzle failed!</string>
   <string name="retry">Retry</string>
+  <string name="glinskiRookMoves">The rook moves any distance in six directions through the edges of the hexes.</string>
+  <string name="glinskiBishopMoves">The bishop moves any distance in six directions through the corners of the hexes. It always stays on its own colour.</string>
+  <string name="glinskiQueenMoves">The queen combines the rook’s edge directions and the bishop’s corner directions. It cannot jump over other pieces.</string>
+  <string name="glinskiKingMoves">The king can take one step in any of the twelve rook or bishop directions. It cannot move into check.</string>
+  <string name="glinskiKnightMoves">The knight can jump to up to twelve hexes. Pieces between the knight and its destination do not block the jump.</string>
+  <string name="glinskiPawnMoves">The white pawn moves straight up its file. It can move two steps from its starting hex if both hexes are empty. It captures to either side in a forward rook direction.</string>
+  <string name="glinskiMoveTo">Move to %s.</string>
+  <string name="glinskiCaptureOn">Capture the piece on %s.</string>
+  <string name="glinskiAvoidCheck">Move to %s without stepping into check.</string>
+  <string name="glinskiTryTarget">Try again. Aim for %s.</string>
+  <string name="glinskiPromoteOn">Move to %s and choose a piece to promote to.</string>
+  <string name="glinskiExercise">Exercise %1$s of %2$s</string>
 </resources>

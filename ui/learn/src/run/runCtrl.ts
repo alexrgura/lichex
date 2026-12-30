@@ -45,7 +45,7 @@ export class RunCtrl {
       this.stage.levels[Number(this.opts.levelId) - 1],
       {
         onCompleteImmediate: () => {
-          this.opts.storage.saveScore(this.stage, this.levelCtrl.blueprint, this.levelCtrl.vm.score);
+          void this.opts.storage.saveScore(this.stage, this.levelCtrl.blueprint, this.levelCtrl.vm.score).catch(() => undefined);
         },
         onComplete: () => {
           if (this.levelCtrl.blueprint.id < this.stage.levels.length) {

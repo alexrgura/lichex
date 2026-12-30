@@ -10,13 +10,17 @@ final class LearnUi(helpers: Helpers):
   import helpers.{ *, given }
   import trans.learn as trl
 
-  def apply(data: Option[play.api.libs.json.JsValue])(using ctx: Context) =
+  def apply(
+      data: Option[play.api.libs.json.JsValue],
+      glinskiPieces: Option[play.api.libs.json.JsObject] = None
+  )(using ctx: Context) =
     Page(s"${trl.learnChess.txt()} - ${trl.byPlaying.txt()}")
       .js:
         PageModule(
           "learn",
           Json.obj(
             "data" -> data,
+            "glinskiPieces" -> glinskiPieces,
             "pref" -> Json.obj(
               "coords" -> ctx.pref.coords,
               "destination" -> ctx.pref.destination,
@@ -27,6 +31,7 @@ final class LearnUi(helpers: Helpers):
       .css("learn")
       .css(ctx.blind.option("round.nvui"))
       .i18n(_.learn)
+      .i18nOpt(glinskiPieces.isDefined, _.variant)
       .i18nOpt(ctx.speechSynthesis, _.nvui)
       .js(ctx.blind.option(Esm("learn.nvui")))
       .graph(

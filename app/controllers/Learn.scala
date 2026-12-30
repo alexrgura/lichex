@@ -3,6 +3,7 @@ package controllers
 import play.api.libs.json.*
 
 import lila.app.*
+import lila.app.hex.HexLearn
 
 final class Learn(env: Env) extends LilaController(env):
 
@@ -17,17 +18,33 @@ final class Learn(env: Env) extends LilaController(env):
       .traverse: me =>
         env.learn.api.get(me).map(Json.toJson)
       .flatMap: progress =>
-        negotiate(Ok.page(views.learn(progress)), JsonOk(progress))
+        val pieces = Option.when(env.hexGames.enabled)(HexLearn.summary(using ctx.translate))
+        negotiate(Ok.page(views.learn(progress, pieces)), JsonOk(progress))
+
+  def glinski(piece: String, level: Int) = Open: ctx ?=>
+    NoBot:
+      Found(HexLearn.lessons.find(_.role == piece).filter(_ => env.hexGames.enabled)): lesson =>
+        ctx.me.traverse(me => env.learn.api.get(me.userId)).flatMap: progress =>
+          val resume = progress.flatMap(_.stages.get(lesson.key)).fold(1) { stage =>
+            (1 to lesson.exercises.size).find(i => stage.scores.lift(i - 1).forall(_.value == 0)).getOrElse(1)
+          }
+          val index = if level == 0 then resume else level
+          Found(lesson.exercises.lift(index - 1)): exercise =>
+            Ok.page(views.hexLearn(lesson, exercise, index, progress.map(Json.toJson)))
 
   def score = AuthOrScopedBody(_.Web.Mobile) { ctx ?=> me ?=>
     bindForm(lila.learn.StageProgress.form)(
       jsonFormError,
       (stage, level, s) =>
         val score = lila.learn.StageProgress.Score(s)
-        for
-          _ <- env.learn.api.setScore(me, stage, level, score)
-          _ <- env.activity.write.learn(me, stage)
-        yield jsonOkResult
+        if stage.startsWith("glinski-") &&
+          (!env.hexGames.enabled || !HexLearn.lessons.exists(l => l.key == stage && level <= l.exercises.size))
+        then fuccess(NotFound)
+        else
+          for
+            _ <- env.learn.api.setScore(me, stage, level, score)
+            _ <- env.activity.write.learn(me, stage.stripPrefix("glinski-"))
+          yield jsonOkResult
     )
   }
 

@@ -1,7 +1,6 @@
-import { extractHashParameters } from './hashRouting';
+import { extractHashParameters, redirectGlinski } from './hashRouting';
 import type { LearnProgress, LearnOpts } from './learn';
 import { RunCtrl } from './run/runCtrl';
-import { gtz } from './score';
 import { SideCtrl } from './sideCtrl';
 import { type Stage, byId as stageById } from './stage/list';
 import { clearTimeouts } from './timeouts';
@@ -24,6 +23,7 @@ export class LearnCtrl {
     this.runCtrl = new RunCtrl(opts, redraw);
 
     window.addEventListener('hashchange', () => {
+      if (redirectGlinski(this.opts.glinskiPieces)) return;
       this.setStageLevelFromHash();
       this.sideCtrl.updateCategId();
       if (this.opts.stageId !== null) this.runCtrl.initializeLevel();
@@ -59,14 +59,9 @@ export class LearnCtrl {
   isStageIdComplete = (stageId: number) => {
     const stage = stageById[stageId];
     if (!stage) return true;
-    const result = this.data.stages[stage.key];
-    if (!result) return false;
-    return result.scores.filter(gtz).length >= stage.levels.length;
+    const [done, total] = this.stageProgress(stage);
+    return done >= total;
   };
 
-  stageProgress = (stage: Stage) => {
-    const result = this.data.stages[stage.key];
-    const complete = result ? result.scores.filter(gtz).length : 0;
-    return [complete, stage.levels.length];
-  };
+  stageProgress = (stage: Stage) => this.sideCtrl.stageProgress(stage);
 }

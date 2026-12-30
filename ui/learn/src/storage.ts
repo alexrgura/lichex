@@ -6,12 +6,12 @@ import type { Stage } from './stage/list';
 
 export interface Storage {
   data: LearnProgress;
-  saveScore(stage: Stage, level: { id: number }, score: number): void;
+  saveScore(stage: Pick<Stage, 'key'>, level: { id: number }, score: number): Promise<void>;
   reset(): void;
 }
 
 const xhrSaveScore = (stageKey: string, levelId: number, score: number) =>
-  xhr.jsonAnyResponse('/learn/score', {
+  xhr.text('/learn/score', {
     method: 'POST',
     body: xhr.form({
       stage: stageKey,
@@ -31,14 +31,15 @@ export default function (d?: LearnProgress): Storage {
 
   return {
     data,
-    saveScore: (stage: Stage, level: { id: number }, score: number) => {
+    saveScore: async (stage: Pick<Stage, 'key'>, level: { id: number }, score: number) => {
       if (!data.stages[stage.key])
         data.stages[stage.key] = {
           scores: [],
         };
       if (data.stages[stage.key].scores[level.id - 1] > score) return;
       data.stages[stage.key].scores[level.id - 1] = score;
-      data._id ? xhrSaveScore(stage.key, level.id, score) : storage.set(key, JSON.stringify(data));
+      if (data._id) await xhrSaveScore(stage.key, level.id, score);
+      else storage.set(key, JSON.stringify(data));
     },
     reset: () => {
       data.stages = {};

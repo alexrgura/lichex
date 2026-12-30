@@ -331,6 +331,7 @@ GET   /$lang<\w\w\w?>/broadcast               controllers.RelayTour.indexLang(la
 
 # Learn
 GET   /learn                           controllers.Learn.index
+GET   /learn/glinski/:piece            controllers.Learn.glinski(piece, level: Int ?= 0)
 POST  /learn/score                     controllers.Learn.score
 POST  /learn/reset                     controllers.Learn.reset
 GET   /$lang<\w\w\w?>/learn            controllers.Learn.indexLang(lang: Language)

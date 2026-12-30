@@ -988,6 +988,18 @@ object I18nKey:
     val `backToMenu`: I18nKey = "learn:backToMenu"
     val `puzzleFailed`: I18nKey = "learn:puzzleFailed"
     val `retry`: I18nKey = "learn:retry"
+    val `glinskiRookMoves`: I18nKey = "learn:glinskiRookMoves"
+    val `glinskiBishopMoves`: I18nKey = "learn:glinskiBishopMoves"
+    val `glinskiQueenMoves`: I18nKey = "learn:glinskiQueenMoves"
+    val `glinskiKingMoves`: I18nKey = "learn:glinskiKingMoves"
+    val `glinskiKnightMoves`: I18nKey = "learn:glinskiKnightMoves"
+    val `glinskiPawnMoves`: I18nKey = "learn:glinskiPawnMoves"
+    val `glinskiMoveTo`: I18nKey = "learn:glinskiMoveTo"
+    val `glinskiCaptureOn`: I18nKey = "learn:glinskiCaptureOn"
+    val `glinskiAvoidCheck`: I18nKey = "learn:glinskiAvoidCheck"
+    val `glinskiTryTarget`: I18nKey = "learn:glinskiTryTarget"
+    val `glinskiPromoteOn`: I18nKey = "learn:glinskiPromoteOn"
+    val `glinskiExercise`: I18nKey = "learn:glinskiExercise"
 
   object localAnalysis:
     val `analyse`: I18nKey = "localAnalysis:analyse"

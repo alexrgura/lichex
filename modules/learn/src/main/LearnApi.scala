@@ -31,6 +31,7 @@ final class LearnApi(coll: Coll)(using Executor):
         Match(bdoc("_id".in(userIds))) -> List(
           Project(bdoc("stages" -> bdoc("$objectToArray" -> "$stages"))),
           UnwindField("stages"),
+          Match(bdoc("stages.k" -> bdoc("$nin" -> StageProgress.glinskiStages.toList))),
           Project(
             bdoc(
               "stages" -> bdoc(

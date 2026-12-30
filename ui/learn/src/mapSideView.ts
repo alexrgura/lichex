@@ -2,7 +2,7 @@ import { licon } from 'lib/licon';
 import { a, bind, button, confirm, div, h1, h2, icon, img, span } from 'lib/view';
 
 import type { LearnCtrl } from './ctrl';
-import { BASE_LEARN_PATH, hashHref } from './hashRouting';
+import { BASE_LEARN_PATH } from './hashRouting';
 import { getStageRank } from './score';
 import type { SideCtrl } from './sideCtrl';
 import { categs } from './stage/list';
@@ -34,16 +34,15 @@ function renderInStage(ctrl: SideCtrl) {
                 },
               },
             },
-            [categ.name, icon(licon.GreaterThan)('.chevron')],
+            [ctrl.categoryName(categ.key, categ.name), icon(licon.GreaterThan)('.chevron')],
           ),
           div(
             '.categ_stages',
             categ.stages.map(s => {
-              const result = ctrl.data.stages[s.key];
-              const scores = result?.scores ?? [];
-              const completedCount = s.levels.filter(level => !!scores[level.id - 1]).length;
+              const scores = ctrl.stageScores(s);
+              const [completedCount, total] = ctrl.stageProgress(s);
               const hasScore = completedCount > 0;
-              const done = completedCount === s.levels.length;
+              const done = completedCount === total;
               const classes = [
                 'stage',
                 s.id === ctrl.activeStageId() && 'active',
@@ -51,11 +50,11 @@ function renderInStage(ctrl: SideCtrl) {
                 done && 'done',
               ].filter(Boolean);
               const summary = done
-                ? span('.stage__summary.stars', Array(4 - getStageRank(s, scores)).fill(icon(licon.Star)()))
+                ? span('.stage__summary.stars', Array(4 - (ctrl.glinskiPiece(s) ? 1 : getStageRank(s, scores))).fill(icon(licon.Star)()))
                 : hasScore
-                  ? span('.stage__summary', `${completedCount} / ${s.levels.length}`)
+                  ? span('.stage__summary', `${completedCount} / ${total}`)
                   : null;
-              return a(hashHref(s.id))(`.${classes.join('.')}`, [
+              return a(ctrl.stageLink(s))(`.${classes.join('.')}`, [
                 img(s.image, 'Stage icon')(),
                 span(s.title),
                 summary,

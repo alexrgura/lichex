@@ -5,8 +5,6 @@ import { icon } from 'lib/view';
 import { profileUrl } from 'lib/view/userLink';
 
 import type { LearnCtrl } from './ctrl';
-import { hashHref } from './hashRouting';
-import type { StageProgress } from './learn';
 import { mapSideView } from './mapSideView';
 import { runView } from './run/runView';
 import * as scoring from './score';
@@ -23,19 +21,20 @@ const mapView = (ctrl: LearnCtrl) =>
     h('div.learn__main.learn-stages', [
       ...categs.map(categ =>
         h('div.categ', [
-          h('h2', categ.name),
+          h('h2', ctrl.sideCtrl.categoryName(categ.key, categ.name)),
           h(
             'div.categ_stages',
             categ.stages.map(stage => {
-              const stageProgress = ctrl.data.stages[stage.key];
+              const scores = ctrl.sideCtrl.stageScores(stage);
+              const hexPiece = ctrl.sideCtrl.glinskiPiece(stage);
               const complete = ctrl.isStageIdComplete(stage.id);
               const prevComplete = ctrl.isStageIdComplete(stage.id - 1);
-              const status: Status = complete ? 'done' : prevComplete || stageProgress ? 'ongoing' : 'future';
+              const status: Status = complete ? 'done' : prevComplete || scores.length ? 'ongoing' : 'future';
               const title = stage.title;
-              return h(`a.stage.${status}`, { attrs: { href: hashHref(stage.id) } }, [
-                status !== 'future' ? ribbon(ctrl, stage, status, stageProgress) : undefined,
+              return h(`a.stage.${status}`, { attrs: { href: ctrl.sideCtrl.stageLink(stage) } }, [
+                status !== 'future' ? ribbon(ctrl, stage, status, scores) : undefined,
                 h('img', { attrs: { src: stage.image } }),
-                h('div.text', [h('h3', title), h('p.subtitle', stage.subtitle)]),
+                h('div.text', [h('h3', title), h('p.subtitle', hexPiece?.rule ?? stage.subtitle)]),
                 status === 'ongoing' ? h('div.attention-effect') : undefined,
               ]);
             }),
@@ -53,12 +52,12 @@ const ongoingStr = (ctrl: LearnCtrl, s: Stage): string => {
   return progress[0] ? progress.join(' / ') : i18n.learn.play;
 };
 
-const ribbon = (ctrl: LearnCtrl, s: Stage, status: Exclude<Status, 'future'>, stageProgress: StageProgress) =>
+const ribbon = (ctrl: LearnCtrl, s: Stage, status: Exclude<Status, 'future'>, scores: number[]) =>
   h(
     'span.ribbon-wrapper',
     h(
       `span.ribbon.${status}`,
-      status === 'ongoing' ? ongoingStr(ctrl, s) : makeStars(scoring.getStageRank(s, stageProgress.scores)),
+      status === 'ongoing' ? ongoingStr(ctrl, s) : makeStars(ctrl.sideCtrl.glinskiPiece(s) ? 1 : scoring.getStageRank(s, scores)),
     ),
   );
 
