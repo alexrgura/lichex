@@ -59,7 +59,6 @@ export default class Filter {
     if (!this.data) return { visible: hooks, hidden: 0 };
     const f = this.data.filter;
     const ratingRange = f.ratingRange?.split('-').map((r: string) => parseInt(r, 10));
-    const seen: string[] = [];
     const visible: Hook[] = [];
     let hidden = 0;
     hooks.forEach(hook => {
@@ -71,15 +70,10 @@ export default class Filter {
           !f.speed?.includes((hook.s || 1).toString() /* ultrabullet = bullet */) ||
           (f.mode?.length === 1 && f.mode[0] !== (hook.ra || 0).toString()) ||
           (f.increment?.length === 1 && f.increment[0] !== hook.i.toString()) ||
-          (ratingRange &&
-            (!hook.rating || hook.rating < ratingRange[0] || hook.rating > ratingRange[1]))
+          (ratingRange && (!hook.rating || hook.rating < ratingRange[0] || hook.rating > ratingRange[1]))
         ) {
           hidden++;
-        } else {
-          const hash = variant === 'glinski' ? hook.id : hook.ra + variant + hook.t + hook.rating;
-          if (!seen.includes(hash)) visible.push(hook);
-          seen.push(hash);
-        }
+        } else visible.push(hook);
       }
     });
     return { visible, hidden };

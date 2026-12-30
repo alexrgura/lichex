@@ -41,3 +41,12 @@ class HookRatingRangeTest extends munit.FunSuite:
   test("use the automatic range when no rating filter is supplied"):
     val offer = hook(RatingRange.default)
     assertEquals(offer.ratingRangeOrDefault, lila.rating.RatingRange.defaultFor(IntRating(1500)))
+
+  test("use the Gliński performance for offers without changing their clock category"):
+    val rating = IntRating(1825)
+    val base = lila.rating.Perf.default
+    val perf = base.copy(glicko = base.glicko.copy(rating = 1825d))
+    val offer = hook(RatingRange.default).copy(glinski = true, user = Some(host.withGlinskiPerf(perf)))
+    assertEquals(offer.perfType, lila.rating.PerfType.Glinski)
+    assertEquals(offer.rating, Some(rating))
+    assertEquals((offer.render \ "perf").as[String], "blitz")

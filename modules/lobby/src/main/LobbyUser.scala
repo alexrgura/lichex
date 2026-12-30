@@ -15,13 +15,15 @@ private[lobby] case class LobbyUser(
     marks: UserMarks,
     bot: Boolean,
     perfMap: LobbyUser.PerfMap,
-    blocking: Blocking,
-    glinskiRating: Option[IntRating] = None
+    blocking: Blocking
 ):
 
   def perfAt(pt: PerfType): LobbyPerf = perfMap.get(pt.key) | LobbyPerf.default
 
   def ratingAt(pt: PerfType): IntRating = perfAt(pt).rating
+
+  def withGlinskiPerf(perf: lila.core.perf.Perf): LobbyUser =
+    copy(perfMap = perfMap.updated(PerfKey.glinski, LobbyPerf(perf.intRating, perf.provisional)))
 
 private[lobby] object LobbyUser:
 

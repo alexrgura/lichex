@@ -25,8 +25,7 @@ case class Hook(
     ratingRange: RatingRange,
     createdAt: Instant,
     boardApi: Boolean,
-    glinski: Boolean = false,
-    glinskiPerf: Option[lila.core.perf.Perf] = None
+    glinski: Boolean = false
 ):
 
   val realVariant = Variant.orDefault(variant)
@@ -54,11 +53,10 @@ case class Hook(
   def username = user.fold(UserName.anonymous)(_.username)
   def lame = user.so(_.marks.lame)
 
-  lazy val perfType: PerfType = lila.rating.PerfType(realVariant, speed)
+  private lazy val boardPerfType = PerfType(realVariant, speed)
+  lazy val perfType: PerfType = if glinski then PerfType.Glinski else boardPerfType
 
-  lazy val perf: Option[LobbyPerf] =
-    if glinski then glinskiPerf.map(p => LobbyPerf(p.intRating, p.provisional))
-    else user.map(_.perfAt(perfType))
+  lazy val perf: Option[LobbyPerf] = user.map(_.perfAt(perfType))
   def rating: Option[IntRating] = perf.map(_.rating)
   def provisional = perf.forall(_.provisional.yes)
 
@@ -67,7 +65,7 @@ case class Hook(
     .obj(
       "id" -> id,
       "clock" -> clock.show,
-      "perf" -> perfType.key,
+      "perf" -> boardPerfType.key,
       "t" -> clock.estimateTotalSeconds,
       "s" -> speed.id,
       "i" -> (if clock.incrementSeconds > 0 then 1 else 0)

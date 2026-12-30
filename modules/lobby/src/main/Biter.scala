@@ -103,9 +103,7 @@ final private class Biter(
         !hook.userId.contains(u.id) &&
         !hook.userId.so(u.blocking.value.contains) &&
         !hook.user.so(_.blocking).value.contains(u.id) &&
-        (if hook.glinski then
-          u.glinskiRating.exists(hook.ratingRangeOrDefault.contains)
-        else hook.ratingRangeOrDefault.contains(u.ratingAt(hook.perfType)))
+        hook.ratingRangeOrDefault.contains(u.ratingAt(hook.perfType))
 
   def canJoin(seek: Seek, user: LobbyUser): Boolean =
     seek.user.id != user.id &&

@@ -62,7 +62,7 @@ final class LobbySocket(
 
       case GlinskiRatingUpdated(id, perf) =>
         members.asMap().valuesIterator.filter(_.userId.contains(id)).foreach: member =>
-          members.put(member.sri.value, member.copy(user = member.user.map(_.copy(glinskiRating = Some(perf.intRating)))))
+          members.put(member.sri.value, member.copy(user = member.user.map(_.withGlinskiPerf(perf))))
 
       case LeaveBatch(sris) => sris.foreach(quit)
       case LeaveAll =>
@@ -253,7 +253,8 @@ final class LobbySocket(
             .zip(user.traverse(u => glinskiGame.perf(u.id)))
             .map: (blocks, glinskiPerf) =>
               val member = Member(sri, user.map(u =>
-                LobbyUser.make(u, lila.core.pool.Blocking(blocks)).copy(glinskiRating = glinskiPerf.map(_.intRating))
+                val lobbyUser = LobbyUser.make(u, lila.core.pool.Blocking(blocks))
+                glinskiPerf.fold(lobbyUser)(lobbyUser.withGlinskiPerf)
               ))
               actor ! Join(member)
               member

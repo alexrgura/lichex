@@ -48,7 +48,7 @@ final private[setup] class Processor(
               rated = config.rated,
               color = lila.lobby.TriColor.Random,
               glinski = true,
-              glinskiPerf = glinskiPerf
+              user = hook.user.map(u => glinskiPerf.fold(u)(u.withGlinskiPerf))
             )
             else hook
           Bus.pub(SetupBus.AddHook(configured))
