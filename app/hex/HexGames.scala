@@ -99,6 +99,7 @@ final class HexGames(
     playerPerfs(players).map: ratings =>
       bdoc(
         "ratedPlayers" -> bdoc("white" -> players.white, "black" -> players.black),
+        "ratingDue" -> (System.currentTimeMillis() + firstMoveMillis),
         "tvRating" -> ((ratings.white.intRating.value + ratings.black.intRating.value) / 2)
       ) ++ snapshotFields(ratings.map(some))
 
@@ -206,6 +207,8 @@ final class HexGames(
 
 object HexGames:
   import Glinski.given
+
+  val firstMoveMillis = 20_000L
 
   val finishedStatuses = Set("checkmate", "resigned", "timeout", "draw", "stalemate")
 

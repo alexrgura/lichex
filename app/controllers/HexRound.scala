@@ -261,11 +261,22 @@ final class HexRound(env: Env) extends LilaController(env):
       case "checkmate" | "timeout" | "stalemate" => Some(Glinski.opposite(position.turn))
       case _ => doc.getAsOpt[String]("winner")
 
+  private def openingDeadline(doc: Bdoc): Option[Long] =
+    if playedPlies(doc) < 2 && ratedPlayers(doc).isDefined && doc.getAsOpt[String]("ended").isEmpty then
+      doc.getAsOpt[Long]("ratingDue")
+    else None
+
   private def settleGame(doc: Bdoc): Fu[Boolean] =
     val needsRating = ratedPlayers(doc).isDefined && doc.getAsOpt[Bdoc]("ratingResult").isEmpty
     val now = nowMillis
     val due = doc.getAsOpt[Long]("ratingDue").exists(_ <= now)
-    if playedPlies(doc) < 2 || (!needsRating && !due) then fuccess(false)
+    if openingDeadline(doc).exists(_ <= now) then
+      games.update.one(
+        bdoc("_id" -> doc.getAsOpt[String]("_id").get, "revision" -> doc.getAsOpt[Int]("revision")),
+        bdoc("$set" -> bdoc("ended" -> "aborted", "revision" -> (doc.getAsOpt[Int]("revision").get + 1)),
+          "$unset" -> bdoc("ratingDue" -> true))
+      ).map(_.n == 1)
+    else if playedPlies(doc) < 2 || (!needsRating && !due) then fuccess(false)
     else
       val position = readPosition(doc)
       val clock = readClock(doc)
@@ -423,11 +434,12 @@ final class HexRound(env: Env) extends LilaController(env):
             case _ => current.afterMove(position.turn, now)
           val deadline =
             if ended then rated.option(now)
+            else if rated && playedPlies(doc) == 0 then Some(now + HexGames.firstMoveMillis)
             else clockDeadline(nextClock, next.turn)
           patch ++ bdoc(
             "clock" -> (if ended then nextClock.copy(started = None) else nextClock).document,
             "ratingDue" -> deadline,
-            "tvMovedAt" -> deadline.ifTrue(rated).map(_ => now)
+            "tvMovedAt" -> deadline.ifTrue(rated && nextClock.started.isDefined).map(_ => now)
           )
         }
         val recorded = Glinski.recordedMove(position, submitted)
@@ -705,6 +717,7 @@ final class HexRound(env: Env) extends LilaController(env):
   private def result(doc: Bdoc, position: Glinski.Position, clock: Option[Clock], now: Long): String =
     if doc.getAsOpt[Boolean]("cancelled").contains(true) then "cancelled"
     else if !doc.getAsOpt[Boolean]("joined").contains(true) then "waiting"
+    else if openingDeadline(doc).exists(_ <= now) then "aborted"
     else doc.getAsOpt[String]("ended").getOrElse {
       val status = boardResult(position, Glinski.destinations(position))
       if status == "playing" && clock.exists(_.remaining(position.turn, position.turn, now) == 0)
@@ -794,6 +807,7 @@ final class HexRound(env: Env) extends LilaController(env):
       "status" -> status,
       "winner" -> winner,
       "abortedBy" -> doc.getAsOpt[String]("abortedBy"),
+      "firstMoveRemaining" -> Option.when(active && color.isDefined)(openingDeadline(doc).map(_ - now)).flatten,
       "seat" -> color,
       "guest" -> guestColor(doc),
       "players" -> lobbyHost(doc).map(host =>

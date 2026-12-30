@@ -1,9 +1,11 @@
 import QRCode from 'qrcode';
+import { h } from 'snabbdom';
 
 import { ChatCtrl } from 'lib/chat/chatCtrl';
 import { renderChat } from 'lib/chat/renderChat';
 import { ClockCtrl } from 'lib/game/clock/clockCtrl';
 import { renderClock } from 'lib/game/clock/clockView';
+import { makeFirstMoveExpiration } from 'lib/game/view/firstMoveExpiration';
 import { confirmRoundAction, roundAction, roundQuestion } from 'lib/game/view/roundAction';
 import { roundMoveRows, roundMovesTag, roundOpeningMessage, roundReplayTag, roundResult } from 'lib/game/view/roundMoves';
 import { roundRematchButtons } from 'lib/game/view/roundRematch';
@@ -52,6 +54,7 @@ interface GameState {
   computer: { color: Color; level: number; simulations: number } | null;
   winner: Color | null;
   abortedBy: Color | null;
+  firstMoveRemaining?: number | null;
   drawOffer: Color | null;
   takebackOffer: Color | null;
   takebackable: boolean;
@@ -245,9 +248,30 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
       onMove: move => void sendMove(move),
     },
   );
+  let firstMoveDeadline: number | undefined;
+  const renderExpiration = makeFirstMoveExpiration();
+  const redrawExpirations = (['top', 'bottom'] as const).map(side =>
+    mountApp({
+      el: root.querySelector(`#hex-expiration-${side} > div`)!,
+      makeCtrl: redraw => redraw,
+      view: () => {
+        const activeSide = state?.position.turn === orientation ? 'bottom' : 'top';
+        return firstMoveDeadline !== undefined && side === activeSide
+          ? renderExpiration(
+              firstMoveDeadline - performance.now(),
+              state?.seat === state?.position.turn,
+              side,
+            )
+          : h('div', { attrs: { hidden: true } });
+      },
+    }),
+  );
+  const redrawExpiration = () => redrawExpirations.forEach(redraw => redraw());
+
   function flipBoard(): void {
     orientation = orientation === 'white' ? 'black' : 'white';
     board.setOrientation(orientation);
+    redrawExpiration();
     redrawClocks.forEach(redraw => redraw());
     redrawPlayers.forEach(redraw => redraw());
     redrawActions();
@@ -603,6 +627,8 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
     const ratingsChanged = state?.ratings?.white?.diff !== next.ratings?.white?.diff;
     const takebackChanged = state?.takebackable !== next.takebackable;
     state = next;
+    firstMoveDeadline = next.firstMoveRemaining == null ? undefined : performance.now() + next.firstMoveRemaining;
+    redrawExpiration();
     updateClocks(next);
     const mode = document.querySelector<HTMLElement>('#hex-mode-label');
     if (mode) mode.textContent = next.rated ? i18n.site.rated : i18n.site.casual;
@@ -765,6 +791,9 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
   storage.make('reload-round-tabs').listen(site.reload);
   void refresh();
   window.setInterval(() => void refresh(), 900);
+  window.setInterval(() => {
+    if (firstMoveDeadline !== undefined) redrawExpiration();
+  }, 250);
 }
 
 const root = document.querySelector<HTMLElement>('#hex-round');

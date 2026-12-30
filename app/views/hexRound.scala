@@ -99,6 +99,9 @@ object hexRound:
                 div(id := "hex-player-bottom", cls := "hex-round__slot")(div()),
                 div(id := "hex-clock-top", cls := "hex-round__slot", attr("hidden") := "")(div()),
                 div(id := "hex-clock-bottom", cls := "hex-round__slot", attr("hidden") := "")(div()),
+                List("top", "bottom").map { side =>
+                  div(id := s"hex-expiration-$side", cls := "hex-round__slot")(div(attr("hidden") := ""))
+                },
                 div(id := "hex-moves", cls := "hex-round__slot")(div()),
                 div(cls := "rcontrols")(
                   div(id := "hex-actions")(div()),
