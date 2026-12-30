@@ -21,6 +21,7 @@ private def publicLineSource(source: PublicSource)(using Translate, ClientName):
   case PublicSource.Simul(id) => views.simul.ui.link(id)
   case PublicSource.Team(id) => teamLink(id)
   case PublicSource.Watcher(id) => a(href := routes.Round.watcher(id, Color.white))("Game #", id)
+  case PublicSource.HexWatcher(id) => a(href := lila.app.hex.HexGames.watchUrl(id))("Game #", id)
   case PublicSource.Player(id) => a(href := routes.Round.watcher(id, Color.white))("Game #", id)
   case PublicSource.Study(id) => a(href := routes.Study.show(id))("Study #", id)
   case PublicSource.Swiss(id) => views.swiss.ui.link(id)

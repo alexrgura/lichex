@@ -35,16 +35,25 @@ final class User(
 
   private given Conversion[UserWithPerfs, UserModel] = _.user
 
+  private def watchableHexGames(user: UserId)(using Context) =
+    env.hexGames.currentlyPlaying(user).flatMap(_.sequentially { game =>
+      relationApi.isBlockedByAny(game.accounts.toList.flatten).map(blocked => Option.unless(blocked)(game))
+    }).map(_.flatten)
+
   def tv(username: UserStr) = Open:
     Found(meOrFetch(username)): user =>
-      env.round.currentlyPlaying
-        .exec(user.id)
-        .orElse(env.round.lastPlayed(user.id))
-        .flatMap:
-          _.fold(fuccess(Redirect(routes.User.show(username)))): pov =>
-            ctx.me.filterNot(_ => pov.game.bothPlayersHaveMoved).flatMap(Pov(pov.game, _)) match
-              case Some(mine) => Redirect(routes.Round.player(mine.fullId))
-              case _ => roundC.watch(pov, userTv = user.some)
+      def watch(pov: Pov) =
+        ctx.me.filterNot(_ => pov.game.bothPlayersHaveMoved).flatMap(Pov(pov.game, _)) match
+          case Some(mine) => Redirect(routes.Round.player(mine.fullId)).toFuccess
+          case _ => roundC.watch(pov, userTv = user.some)
+      env.round.currentlyPlaying.exec(user.id).flatMap:
+        case Some(pov) => watch(pov)
+        case None =>
+          watchableHexGames(user.id).flatMap:
+            case game :: _ => Redirect(game.url).toFuccess
+            case Nil =>
+              env.round.lastPlayed(user.id).flatMap:
+                _.fold(fuccess(Redirect(routes.User.show(username))))(watch)
 
   def tvExport(username: UserStr) = Anon: _ ?=>
     Found(
@@ -106,7 +115,8 @@ final class User(
             .so(ctx.me)
             .soUse(env.userNbGames(u, withCrosstable = false, withPlaying = false))
           hex <- showActivityAndGames.so(env.profileGameHistory.counts(u.id, ctx.userId, detailed = false))
-          info <- env.userInfo.fetch(u, nbs.copy(hex = hex), isRestricted)
+          liveHex <- showActivityAndGames.so(watchableHexGames(u.id))
+          info <- env.userInfo.fetch(u, nbs.copy(hex = hex, liveHex = liveHex), isRestricted)
           _ <- env.userInfo.preloadTeams(info)
           social <- env.socialInfo(u)
           page <- renderPage:
@@ -144,7 +154,8 @@ final class User(
                       .so(ctx.me)
                       .soUse(env.userNbGames(u, withCrosstable = true, withPlaying = true))
                     hex <- full.so(env.profileGameHistory.counts(u.id, ctx.userId, detailed = true))
-                    nbs = native.copy(hex = hex)
+                    liveHex <- (full && HTTPRequest.isSynchronousHttp(ctx.req)).so(watchableHexGames(u.id))
+                    nbs = native.copy(hex = hex, liveHex = liveHex)
                     hexOnly = env.hexGames.enabled && filter == "glinski"
                     filters = lila.app.mashup.GameFilterMenu(u, nbs, filter, ctx.isAuth)
                     pag <- full.so(env.profileGameHistory.page(u, nbs, filters.current, hexOnly, page))

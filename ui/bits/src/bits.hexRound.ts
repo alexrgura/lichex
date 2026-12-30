@@ -2,6 +2,7 @@ import QRCode from 'qrcode';
 import { h } from 'snabbdom';
 
 import { ChatCtrl } from 'lib/chat/chatCtrl';
+import type { ChatOpts } from 'lib/chat/interfaces';
 import { renderChat } from 'lib/chat/renderChat';
 import { ClockCtrl } from 'lib/game/clock/clockCtrl';
 import { renderClock } from 'lib/game/clock/clockView';
@@ -14,9 +15,11 @@ import type { StatusName } from 'lib/game';
 import { licon } from 'lib/licon';
 import notify from 'lib/notification';
 import { ShowClockTenths } from 'lib/prefs';
+import { pubsub } from 'lib/pubsub';
 import { storage } from 'lib/storage';
 import { bind, hl, mountApp } from 'lib/view';
-import { ratingDiff } from 'lib/view/userLink';
+import { profileUrl, ratingDiff, userLinkData } from 'lib/view/userLink';
+import { watchers, type Data as WatchersData } from 'lib/view/watchers';
 import { createHexChallenge, hexInviteKey, hexSeatKey } from 'lib/hexBoard/challenge';
 import { mountHexBoard, type CellKey, type Color, type Move, type Role } from 'lib/hexBoard/board';
 import {
@@ -51,6 +54,7 @@ interface GameState {
   seat: Color | null;
   guest: Color;
   players?: Partial<Record<Color, string | null>> | null;
+  playerIds?: Partial<Record<Color, string | null>>;
   computer: { color: Color; level: number; simulations: number } | null;
   winner: Color | null;
   abortedBy: Color | null;
@@ -215,7 +219,7 @@ const computerName = (level: number) => i18n.site.aiNameLevelAiLevel('HexChess Z
 
 function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
   const endpoint = `/hex/games/${id}`;
-  const token = root.dataset.tv ? undefined : readSeat(id);
+  const token = root.dataset.watch ? undefined : readSeat(id);
 
   let orientation: Color = root.dataset.flip ? 'black' : 'white';
   let state: GameState | undefined;
@@ -230,6 +234,7 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
   let roomChat: ChatCtrl | undefined;
   let sendingChat = false;
   let chatDisplay = '';
+  let watcherChatLoading = false;
   let movesDisplay = '';
   let confirming: 'draw' | 'resign' | undefined;
   let replay: { ply: number; position: RoundPosition } | undefined;
@@ -238,6 +243,7 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
   const promotionPanel = document.querySelector<HTMLElement>('#hex-promotion-panel')!;
   const chat = document.querySelector<HTMLElement>('#hex-chat')!;
   const chatStatus = document.querySelector<HTMLElement>('#hex-chat-status')!;
+  watchers(root.querySelector<HTMLElement>('.chat__members')!);
   const board = mountHexBoard(
     document.querySelector<HTMLElement>('#hex-board')!,
     { pieces: new Map(), destinations: new Map() },
@@ -289,12 +295,20 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
             ? computerName(state.computer.level)
             : (state?.players?.[color] ?? (color === 'white' ? 'White' : 'Black'));
         const playerRating = state?.ratings?.[color];
-        return hl(`div.ruser.ruser-${position}.user-link`, { class: { online: joined, offline: !joined } }, [
-          hl('icon.line'),
-          hl('name', joined ? label : `Waiting for ${label}`),
-          playerRating && hl('rating', playerRating.rating + (playerRating.provisional ? '?' : '')),
-          playerRating && ratingDiff({ ratingDiff: playerRating.diff ?? undefined }),
-        ]);
+        const userId = state?.playerIds?.[color];
+        const playerLink = userId && joined ? userLinkData({ name: label, online: true }) : undefined;
+        return hl(
+          `${playerLink ? 'a' : 'div'}.ruser.ruser-${position}`,
+          playerLink ?? {
+            class: { 'user-link': true, online: joined, offline: !joined },
+          },
+          [
+            hl('icon.line'),
+            hl('name', joined ? label : `Waiting for ${label}`),
+            playerRating && hl('rating', playerRating.rating + (playerRating.provisional ? '?' : '')),
+            playerRating && ratingDiff({ ratingDiff: playerRating.diff ?? undefined }),
+          ],
+        );
       },
     }),
   );
@@ -550,13 +564,13 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
     }
   }
 
-  function sendChat(text: string): boolean {
+  function sendChat(room: 'chat' | 'spectator-chat', text: string): boolean {
     if (sendingChat) return false;
     sendingChat = true;
-    void request(`${endpoint}/chat`, 'POST', token, { text })
+    void request(`${endpoint}/${room}`, 'POST', token, { text })
       .then(() => {
         chatStatus.textContent = '';
-        return refresh();
+        return room === 'chat' ? refresh() : refreshSpectators();
       })
       .catch(error => {
         chatStatus.textContent = error instanceof Error ? error.message : 'Could not send the message.';
@@ -567,48 +581,66 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
     return true;
   }
 
-  function updateChat(next: GameState): void {
-    if (next.computer || !next.seat || root.dataset.kid === 'true') return;
-    const writeable = next.status !== 'waiting';
-    const snapshot = JSON.stringify([writeable, next.chat]);
+  function updateChat(opts: ChatOpts): void {
+    const snapshot = JSON.stringify([opts.writeable, opts.timeout, opts.data.lines]);
     if (snapshot === chatDisplay) return;
     chatDisplay = snapshot;
-    const lines = next.chat.map(message => ({ c: message.color, t: message.text, d: false }));
     if (roomChat) {
-      roomChat.data.lines = lines;
-      roomChat.vm.writeable = writeable;
+      roomChat.data.lines = opts.data.lines;
+      roomChat.vm.writeable = opts.writeable;
+      roomChat.vm.timeout = opts.timeout;
       roomChat.redraw();
       return;
     }
     chat.hidden = false;
     roomChat = mountApp({
       el: chat.firstElementChild!,
-      makeCtrl: redraw =>
-        new ChatCtrl(
-          {
-            data: {
-              id,
-              name: i18n.site.chatRoom,
-              lines,
-              resourceType: 'hex-game',
-              resourceId: `game:hex:${id}`,
-              loginRequired: false,
-              restricted: false,
-              opponentId: `hex:${id}`,
-            },
-            blind: site.blindMode,
-            writeable,
-            kobold: false,
-            timeout: false,
-            public: false,
-            permissions: {},
-            kidMode: false,
-            sendText: sendChat,
-          },
-          redraw,
-        ),
+      makeCtrl: redraw => new ChatCtrl(opts, redraw),
       view: ctrl => renderChat(ctrl),
     });
+  }
+
+  function updatePlayerChat(next: GameState): void {
+    if (next.computer || !next.seat || root.dataset.kid === 'true') return;
+    updateChat({
+      data: {
+        id,
+        name: i18n.site.chatRoom,
+        lines: next.chat.map(message => ({ c: message.color, t: message.text, d: false })),
+        resourceType: 'hex-game',
+        resourceId: `game:hex:${id}`,
+        loginRequired: false,
+        restricted: false,
+        opponentId: `hex:${id}`,
+      },
+      blind: site.blindMode,
+      writeable: next.status !== 'waiting',
+      kobold: false,
+      timeout: false,
+      public: false,
+      permissions: {},
+      kidMode: false,
+      sendText: text => sendChat('chat', text),
+    });
+  }
+
+  async function refreshSpectators(): Promise<void> {
+    if (!state || state.status === 'waiting' || watcherChatLoading || document.hidden) return;
+    watcherChatLoading = true;
+    try {
+      const response = await request(
+        `${endpoint}/spectator-chat?sri=${encodeURIComponent(site.sri)}`,
+        'GET',
+        token,
+      );
+      const { crowd, chat: room } = (await response.json()) as { crowd: WatchersData; chat?: ChatOpts };
+      pubsub.emit('socket.in.crowd', crowd);
+      if (room && !state.seat) updateChat({ ...room, sendText: text => sendChat('spectator-chat', text) });
+    } catch {
+      // The next poll reconnects the spectator room.
+    } finally {
+      watcherChatLoading = false;
+    }
   }
 
   function render(next: GameState): void {
@@ -644,7 +676,14 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
         if (!name) continue;
         const player = document.querySelector<HTMLElement>(`.game__meta__players .player.${color}`);
         if (player) {
-          player.textContent = name;
+          const userId = next.playerIds?.[color];
+          if (userId) {
+            const link = document.createElement('a');
+            link.className = 'user-link ulpt';
+            link.href = profileUrl(name);
+            link.textContent = name;
+            player.replaceChildren(link);
+          } else player.textContent = name;
           if (computer) player.title = `${computer.simulations.toLocaleString()} simulations per move`;
         }
       }
@@ -661,7 +700,7 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
         if (endStatuses[next.status]) list.scrollLeft = list.scrollWidth;
       }
     }
-    updateChat(next);
+    updatePlayerChat(next);
   }
 
   function describe(next: GameState): string {
@@ -686,7 +725,9 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
       const next = (await (await request(endpoint, 'GET', token)).json()) as GameState;
       if (state && next.revision < state.revision) return;
       if (state && !state.rematch && next.rematch) return openRematch(next.rematch);
+      const first = !state;
       render(next);
+      if (first) void refreshSpectators();
       const result = gameResult(next);
       status.classList.toggle('hex-result-status', !!result);
       status.textContent = result?.text ?? describe(next);
@@ -791,6 +832,7 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
   storage.make('reload-round-tabs').listen(site.reload);
   void refresh();
   window.setInterval(() => void refresh(), 900);
+  window.setInterval(() => void refreshSpectators(), 3000);
   window.setInterval(() => {
     if (firstMoveDeadline !== undefined) redrawExpiration();
   }, 250);

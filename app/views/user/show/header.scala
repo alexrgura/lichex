@@ -77,6 +77,14 @@ object header:
       ),
       div(cls := "user-show__social")(
         div(cls := "number-menu")(
+          info.nbs.liveHex.map { game =>
+            a(cls := "nm-item text", href := game.url, dataIcon := lila.rating.PerfType.Glinski.icon)(
+              trans.site.watch(),
+              " ",
+              lila.rating.PerfType.Glinski.trans,
+              game.accounts(!game.color).map(opponent => frag(" • ", usernameOrId(opponent)))
+            )
+          },
           u.noBot.option(
             a(
               href := routes.UserTournament.path(u.username, "recent"),

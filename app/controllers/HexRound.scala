@@ -2,12 +2,14 @@ package controllers
 
 import java.util.concurrent.{ ConcurrentHashMap, Semaphore }
 
+import com.github.benmanes.caffeine.cache.Caffeine
 import play.api.libs.json.*
 import play.api.mvc.{ AnyContent, RequestHeader, Result }
 import play.api.routing.Router
 
-import lila.app.*
+import lila.app.{ *, given }
 import lila.app.hex.{ Glinski, HexFen, HexGames, LecotEngine, ZeroEngine }
+import lila.core.chat.PublicSource
 import lila.db.dsl.*
 import lila.rating.Perf.given
 import scala.concurrent.duration.*
@@ -41,6 +43,12 @@ final class HexRound(env: Env) extends LilaController(env):
 
   private val gamePath = "/hex/game/([0-9a-f]{32})".r
   private val gameAnalysisPath = "/hex/game/([0-9a-f]{32})/analysis".r
+  private val watcherRooms = Caffeine.newBuilder()
+    .expireAfterAccess(java.time.Duration.ofSeconds(30))
+    .maximumSize(2048)
+    .build[String, Map[String, (Option[UserId], Long)]]()
+
+  private val watcherChatPath = "/hex/games/([0-9a-f]{32})/spectator-chat".r
   private val statePath = "/hex/games/([0-9a-f]{32})".r
   private val replayPath = "/hex/games/([0-9a-f]{32})/replay/([0-9]{1,6})".r
   private val cancelPath = "/hex/games/([0-9a-f]{32})/cancel".r
@@ -66,6 +74,8 @@ final class HexRound(env: Env) extends LilaController(env):
     case Route("POST", cancelPath(id)) => cancel(id)
     case Route("POST", movePath(id)) => move(id)
     case Route("POST", computerPath(id)) => computerMove(id)
+    case Route("GET", watcherChatPath(id)) => watcherChat(id)
+    case Route("POST", watcherChatPath(id)) => writeWatcherChat(id)
     case Route("POST", chatPath(id)) => chat(id)
     case Route("POST", actionPath(id)) => gameAction(id)
     case Route("POST", rematchPath(id)) => rematch(id)
@@ -77,8 +87,11 @@ final class HexRound(env: Env) extends LilaController(env):
   private def game(id: String) = Open:
     games.find(bid(id)).one[Bdoc].flatMap:
       case Some(doc) =>
-        if doc.getAsOpt[Boolean]("joined").contains(true) then Ok.page(views.hexRound.page(Some(id), getBool("flip")))
-        else if doc.getAsOpt[Bdoc]("lobbyHost").isDefined then fuccess(NotFound)
+        if joined(doc) then
+          blockedSpectator(doc).flatMap:
+            if _ then fuccess(NotFound)
+            else Ok.page(views.hexRound.page(Some(id), getBool("flip"), getBool("watch"))).map(noStore)
+        else if getBool("watch") || lobbyHost(doc).isDefined then fuccess(NotFound)
         else
           val clock = readClock(doc).map(c => s"${BigDecimal(c.initial / 60_000d).bigDecimal.stripTrailingZeros.toPlainString}+${c.increment / 1000}")
           Ok.page(views.hexRound.waiting(id, clock))
@@ -89,8 +102,10 @@ final class HexRound(env: Env) extends LilaController(env):
 
   private def gameAnalysis(id: String) = Open:
     games.find(bid(id)).one[Bdoc].flatMap:
-      case Some(doc) if doc.getAsOpt[Boolean]("joined").contains(true) =>
-        Ok.page(views.hexRound.analysis(Some(id), moveRecords(doc), None, engine.available, zeroAvailable))
+      case Some(doc) if joined(doc) =>
+        blockedSpectator(doc).flatMap:
+          if _ then fuccess(NotFound)
+          else Ok.page(views.hexRound.analysis(Some(id), moveRecords(doc), None, engine.available, zeroAvailable))
       case _ => fuccess(NotFound)
 
   private def analysePosition = OpenBodyOf(parse.json(256_000)):
@@ -203,11 +218,86 @@ final class HexRound(env: Env) extends LilaController(env):
   private def state(id: String) = Open:
     val token = req.headers.get("X-Hex-Seat")
     games.find(bid(id)).one[Bdoc].flatMap:
-      case Some(doc) =>
-        settleGame(doc).flatMap:
-          case true => games.find(bid(id)).one[Bdoc].map(updated => snapshot(updated.getOrElse(doc), token, ctx.kid.no))
-          case false => fuccess(snapshot(doc, token, ctx.kid.no))
       case None => fuccess(NotFound)
+      case Some(doc) =>
+        blockedSpectator(doc).flatMap:
+          if _ then fuccess(NotFound)
+          else
+            settleGame(doc).flatMap: settled =>
+              val current = if settled then games.find(bid(id)).one[Bdoc].map(_.getOrElse(doc)) else fuccess(doc)
+              current.flatMap: game =>
+                env.user.lightUserApi.preloadMany(playerIds(game)).map: _ =>
+                  snapshot(game, token, ctx.kid.no)
+
+  private def joined(doc: Bdoc): Boolean = doc.getAsOpt[Boolean]("joined").contains(true)
+
+  private def playerIds(doc: Bdoc): List[UserId] =
+    List("white", "black").flatMap(accountFor(doc, _))
+
+  private def participant(doc: Bdoc)(using ctx: Context): Boolean = ctx.userId.exists(playerIds(doc).contains)
+
+  private def active(doc: Bdoc): Boolean =
+    joined(doc) && doc.getAsOpt[String]("ended").isEmpty &&
+      !doc.getAsOpt[Long]("ratingDue").exists(_ <= nowMillis)
+
+  private def blockedSpectator(doc: Bdoc)(using ctx: Context): Fu[Boolean] =
+    (active(doc) && !participant(doc)).so(env.relation.api.isBlockedByAny(playerIds(doc))(using ctx.me))
+
+  private def crowd(id: String, viewing: Boolean)(using ctx: Context): JsObject =
+    val now = nowMillis
+    val sri = get("sri").filter(_.matches("[a-zA-Z0-9_-]{1,32}"))
+    val viewers = watcherRooms.asMap.compute(id, (_, previous) =>
+      val recent = Option(previous).getOrElse(Map.empty).filter((_, member) => member._2 > now - 15_000)
+      sri.fold(recent): key =>
+        if viewing && (recent.size < 1000 || recent.contains(key)) then recent.updated(key, ctx.userId -> now)
+        else recent - key
+    ).values
+    val users = viewers.flatMap(_._1).toSet
+    Json.obj(
+      "nb" -> (users.size + viewers.count(_._1.isEmpty)),
+      "users" -> users.toList.sortBy(_.value).take(20).map(env.user.lightUserApi.syncFallback(_).name.value)
+    )
+
+  private def watcherChat(id: String) = Open:
+    games.find(bid(id)).one[Bdoc].flatMap:
+      case Some(doc) if joined(doc) =>
+        blockedSpectator(doc).flatMap:
+          if _ then fuccess(NotFound)
+          else
+            val viewing = seat(doc, req.headers.get("X-Hex-Seat")).isEmpty && (!active(doc) || !participant(doc))
+            val viewers = crowd(id, viewing)
+            val chat =
+              (ctx.kid.no && ctx.noBot && viewing && (ctx.isAuth || req.client.isHuman)).optionFu:
+                val source = PublicSource.HexWatcher(id)
+                env.chat.api.userChat.cached.findMine(ChatId(source.resourceId.value))(using ctx.me).map: c =>
+                  views.chat.json(
+                    c.chat, c.lines,
+                    name = lila.core.i18n.I18nKey.site.spectatorRoom.txt()(using ctx.translate),
+                    timeout = c.timeout,
+                    public = true,
+                    resource = source
+                  )
+            chat.map(room => noStore(Ok(Json.obj("crowd" -> viewers, "chat" -> room))))
+      case _ => fuccess(NotFound)
+
+  private def writeWatcherChat(id: String) = AuthBody(parse.json(4096)):
+    (ctx: BodyContext[JsValue]) ?=> (me: Me) ?=>
+      val text = (ctx.body.body \ "text").asOpt[String].fold("")(_.trim)
+      if !ctx.kid.no || !ctx.noBot then fuccess(Forbidden)
+      else if text.isEmpty || text.length > 140 then fuccess(BadRequest("Write a message of up to 140 characters"))
+      else
+        games.find(bid(id)).one[Bdoc].flatMap:
+          case Some(doc) if joined(doc) =>
+            blockedSpectator(doc).flatMap:
+              if _ then fuccess(NotFound)
+              else if (active(doc) && participant(doc)) || seat(doc, req.headers.get("X-Hex-Seat")).isDefined then
+                fuccess(Forbidden)
+              else
+                val source = PublicSource.HexWatcher(id)
+                env.chat.api.userChat
+                  .write(ChatId(source.resourceId.value), me.userId, text, Some(source), _.round)
+                  .inject(NoContent)
+          case _ => fuccess(NotFound)
 
   if hexEnabled then
     lila.common.LilaScheduler("HexRatings", _.Every(4.seconds), _.AtMost(20.seconds), _.Delay(7.seconds)):
@@ -306,13 +396,15 @@ final class HexRound(env: Env) extends LilaController(env):
         }
 
   private def replay(id: String, ply: Int) = Open:
-    games.find(bid(id)).one[Bdoc].map:
-      case None => NotFound
-      case Some(doc) =>
-        val history = moveHistory(doc)
-        if ply > history.size then NotFound
-        else
-          replayHistory(history.take(ply)).fold(NotFound)(pos => noStore(Ok(Json.toJson(pos))))
+    games.find(bid(id)).one[Bdoc].flatMap:
+      case Some(doc) if joined(doc) =>
+        blockedSpectator(doc).map:
+          if _ then NotFound
+          else
+            val history = moveHistory(doc)
+            if ply > history.size then NotFound
+            else replayHistory(history.take(ply)).fold(NotFound)(pos => noStore(Ok(Json.toJson(pos))))
+      case _ => fuccess(NotFound)
 
   private def join(id: String) = OpenBody:
     val token = req.headers.get("X-Hex-Seat")
@@ -810,11 +902,15 @@ final class HexRound(env: Env) extends LilaController(env):
       "firstMoveRemaining" -> Option.when(active && color.isDefined)(openingDeadline(doc).map(_ - now)).flatten,
       "seat" -> color,
       "guest" -> guestColor(doc),
-      "players" -> lobbyHost(doc).map(host =>
-        Json.obj(
-          Glinski.opposite(guestColor(doc)) -> host.getAsOpt[String]("name"),
-          guestColor(doc) -> doc.getAsOpt[String]("lobbyGuestName")
-        )
+      "players" -> JsObject(List("white", "black").flatMap { side =>
+        val name = accountFor(doc, side).map(env.user.lightUserApi.syncFallback(_).name.value).orElse:
+          if side == guestColor(doc) then doc.getAsOpt[String]("lobbyGuestName")
+          else lobbyHost(doc).flatMap(_.getAsOpt[String]("name"))
+        name.map(side -> JsString(_))
+      }),
+      "playerIds" -> Json.obj(
+        "white" -> accountFor(doc, "white").map(_.value),
+        "black" -> accountFor(doc, "black").map(_.value)
       ),
       "computer" -> zeroLevel(doc).flatMap(level =>
         ZeroEngine.simulations(level).map(simulations =>

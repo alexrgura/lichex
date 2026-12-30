@@ -76,7 +76,7 @@ object ChatTimeout:
   val form = Form(
     mapping(
       "roomId" -> of[RoomId],
-      "chan" -> lila.common.Form.stringIn(Set("tournament", "swiss", "team", "study")),
+      "chan" -> lila.common.Form.stringIn(Set("tournament", "swiss", "team", "study", "hex-watcher")),
       "userId" -> lila.common.Form.username.idField,
       "reason" -> nonEmptyText,
       "text" -> nonEmptyText

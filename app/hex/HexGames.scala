@@ -128,6 +128,28 @@ final class HexGames(
         }
       }).void
 
+  def currentlyPlaying(user: UserId): Fu[List[LiveGame]] =
+    enabled.so:
+      val now = nowMillis
+      collection
+        .find(
+          bdoc(
+            "historyUids" -> user,
+            "joined" -> true,
+            "lobbyHost" -> bdoc("$exists" -> true),
+            "ended" -> bdoc("$exists" -> false),
+            "$or" -> List(bdoc("ratingDue" -> bdoc("$exists" -> false)), bdoc("ratingDue" -> bdoc("$gt" -> now)))
+          ),
+          bdoc("accounts" -> true).some
+        )
+        .sort(bdoc("createdAt" -> -1))
+        .cursor[Bdoc]().list(10)
+        .map(_.flatMap { doc =>
+          doc.getAsOpt[String]("_id").map: id =>
+            val players = accounts(doc)
+            LiveGame(id, Color.fromWhite(players.white.contains(user)), players)
+        })
+
   def tvGame(current: Option[String]): Fu[Option[String]] =
     val now = nowMillis
     val active = bdoc(
@@ -207,6 +229,12 @@ final class HexGames(
 
 object HexGames:
   import Glinski.given
+
+  def watchUrl(id: String, flip: Boolean = false): String =
+    s"/hex/game/$id?watch=1" + (if flip then "&flip=1" else "")
+
+  case class LiveGame(id: String, color: Color, accounts: ByColor[Option[UserId]]):
+    def url = watchUrl(id, color.black)
 
   val firstMoveMillis = 20_000L
 

@@ -358,6 +358,10 @@ db.local_hex_game.createIndex(
   { historyUids: 1, archiveAt: -1, _id: -1 },
   { partialFilterExpression: { archiveAt: { $exists: true } } },
 );
+db.local_hex_game.createIndex(
+  { historyUids: 1, createdAt: -1 },
+  { partialFilterExpression: { joined: true, lobbyHost: { $exists: true } } },
+);
 db.local_hex_game.createIndex({ historyIndexed: 1 });
 db.local_hex_game.createIndex({ tvMovedAt: -1 }, { sparse: true });
 db.local_hex_game.createIndex(

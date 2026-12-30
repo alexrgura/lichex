@@ -41,6 +41,7 @@ enum PublicSource(val typeName: String, val someId: Any):
   case Study(id: StudyId) extends PublicSource("study", id)
   case Player(gameId: GameId) extends PublicSource("player", id) // not actually public
   case Watcher(gameId: GameId) extends PublicSource("watcher", id)
+  case HexWatcher(gameId: String) extends PublicSource("hex-watcher", gameId)
   case Team(id: TeamId) extends PublicSource("team", id)
   case Swiss(id: SwissId) extends PublicSource("swiss", id)
   case Forum(id: ForumPostId) extends PublicSource("forum", id)
@@ -59,6 +60,7 @@ object PublicSource:
       case Array("tournament", id) => Some(PublicSource.Tournament(TourId(id)))
       case Array("simul", id) => Some(PublicSource.Simul(SimulId(id)))
       case Array("game", id) => Some(PublicSource.Watcher(GameId(id)))
+      case Array("hex-watcher", id) if id.matches("[0-9a-f]{32}") => Some(PublicSource.HexWatcher(id))
       case Array("study", id) => Some(PublicSource.Study(StudyId(id)))
       case Array("team", id) => Some(PublicSource.Team(TeamId(id)))
       case Array("swiss", id) => Some(PublicSource.Swiss(SwissId(id)))

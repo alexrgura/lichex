@@ -148,7 +148,7 @@ final class ChatApi(
         .Reason(data.reason)
         .so: reason =>
           timeout(
-            chatId = data.roomId.into(ChatId),
+            chatId = ChatId(if data.chan == "hex-watcher" then s"hex-watcher/${data.roomId}" else data.roomId.value),
             userId = data.userId,
             reason = reason,
             scope = ChatTimeout.Scope.Global,
@@ -157,6 +157,7 @@ final class ChatApi(
               case "tournament" => _.tournament
               case "swiss" => _.swiss
               case "team" => _.team
+              case "hex-watcher" => _.round
               case _ => _.study
           )
 

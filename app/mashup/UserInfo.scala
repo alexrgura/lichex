@@ -80,7 +80,8 @@ object UserInfo:
       playing: Int,
       imported: Int,
       bookmark: Int,
-      hex: ProfileGameHistory.Counts = ProfileGameHistory.Counts.empty
+      hex: ProfileGameHistory.Counts = ProfileGameHistory.Counts.empty,
+      liveHex: List[lila.app.hex.HexGames.LiveGame] = Nil
   ):
     def withMe: Option[Int] =
       val count = crosstable.fold(0)(_.crosstable.nbGames) + hex(lila.game.GameFilter.me)
