@@ -202,12 +202,14 @@ final class LobbySocket(
           d <- o.obj("d")
           id <- d.str("id")
           perf <- poolApi.poolPerfKeys.get(PoolConfigId(id))
+          if perf != PerfKey.glinski || !user.marks.lame
           ratingRange = d.str("range").flatMap(RatingRange.parse)
           blocking = d.get[UserId]("blocking")
         yield
           lobby ! CancelHook(member.sri) // in case there's one...
           for
-            glicko <- userApi.glicko(user.id, perf)
+            glicko <- if perf == PerfKey.glinski then glinskiGame.perf(user.id).map(_.glicko.some)
+                      else userApi.glicko(user.id, perf)
             trust <-
               if glicko.exists(_.established) then fuccess(UserTrust.Yes) else userTrustApi.get(user.id)
           do

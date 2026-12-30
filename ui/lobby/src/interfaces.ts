@@ -104,6 +104,7 @@ export interface PoolMember {
   blocking?: string;
 }
 
+export const glinskiPoolPrefix = 'glinski-';
 export type PoolId = string;
 export type PoolRange = string;
 

@@ -43,6 +43,9 @@ final private class PoolActor(
           members = members :+ joiner
           // #TODO #FIXME race condition. several full waves can be sent here.
           if members.sizeIs >= config.wave.players.value then self ! FullWave
+        case Some(existing)
+            if config.glinski && existing.copy(misses = joiner.misses) != joiner =>
+          members = members.map(m => if m == existing then joiner.copy(misses = m.misses) else m)
         case Some(existing) if existing.ratingRange != joiner.ratingRange =>
           members = members.map: m =>
             if m == existing then m.withRange(joiner.ratingRange) else m
@@ -66,7 +69,8 @@ final private class PoolActor(
     case RunWave =>
       nextWave.cancel()
       // #TODO #FIXME race condition.
-      hookThieve.candidates(config.clock).pipeTo(self)
+      if config.glinski then self ! HookThieve.PoolHooks(Vector.empty)
+      else hookThieve.candidates(config.clock).pipeTo(self)
 
     case HookThieve.PoolHooks(hooks) =>
       monitor.withRange(monId).record(members.count(_.hasRange))

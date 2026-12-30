@@ -43,7 +43,7 @@ final class PoolApi(
   def leave(poolId: PoolConfigId, userId: UserId) = sendTo(poolId, Leave(userId))
 
   def poolOf(clock: chess.Clock.Config): Option[PoolConfigId] =
-    configs.find(_.clock == clock).map(_.id)
+    configs.find(config => !config.glinski && config.clock == clock).map(_.id)
 
   def setOnlineSris(ids: Sris): Unit = actors.values.foreach(_ ! ids)
 

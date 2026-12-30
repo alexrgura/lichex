@@ -8,10 +8,12 @@ import lila.rating.PerfType
 
 case class PoolConfig(
     clock: chess.Clock.Config,
-    wave: PoolConfig.Wave
+    wave: PoolConfig.Wave,
+    glinski: Boolean = false
 ):
-  val perfKey = PerfKey(chess.Speed(clock).key.value) | PerfKey.classical
-  val id = PoolConfig.clockToId(clock)
+  val perfKey =
+    if glinski then PerfKey.glinski else PerfKey(chess.Speed(clock).key.value) | PerfKey.classical
+  val id = if glinski then PoolConfigId(s"glinski-${clock.show}") else PoolConfig.clockToId(clock)
 
 object PoolConfig:
 

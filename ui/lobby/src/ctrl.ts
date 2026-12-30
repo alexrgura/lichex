@@ -1,5 +1,6 @@
 import { numberSpread } from 'lib/i18n';
 import * as poolRangeStorage from 'lib/poolRangeStorage';
+import { glinskiPoolPrefix } from './interfaces';
 import { pubsub } from 'lib/pubsub';
 import { colors } from 'lib/setup/color';
 import { wsPingInterval } from 'lib/socket';
@@ -332,18 +333,17 @@ export default class LobbyController {
   // after click on round "new opponent" button
   // also handles onboardink link for anon users
   private readonly joinPoolFromLocationHash = () => {
-    if (location.hash.startsWith('#pool/')) {
-      const regex = /^#pool\/(\d+\+\d+)(?:\/(.+))?$/;
-      const match = regex.exec(location.hash);
-      const member: PoolMember = { id: match![1], blocking: match![2] };
-      const range = poolRangeStorage.get(this.me?.username, member.id);
-      if (range) member.range = range;
-      if (match) {
-        this.setTab('pools');
-        if (this.me) this.enterPool(member);
-        else setTimeout(() => this.clickPool(member.id), 1500);
-        history.replaceState(null, '', '/');
-      }
-    }
+    const match = /^#pool\/((?:glinski-)?\d+\+\d+)(?:\/([^/]+))?$/.exec(location.hash);
+    if (!match) return;
+
+    const [, requested, blocking] = match;
+    const pool = this.pools.find(p => p.id === requested || p.id === glinskiPoolPrefix + requested);
+    if (!pool) return;
+
+    const range = poolRangeStorage.get(this.me?.username, pool.id) ?? undefined;
+    this.setTab('pools');
+    if (this.me) this.enterPool({ id: pool.id, blocking, range });
+    else setTimeout(() => this.clickPool(pool.id), 1500);
+    history.replaceState(null, '', '/');
   };
 }

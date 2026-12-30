@@ -27,9 +27,12 @@ object PoolList:
     PoolConfig(30 ++ 20, Wave(60.seconds, 20.players))
   )
 
+  val glinski: List[PoolConfig] = all.map(_.copy(glinski = true))
+
   val clockStringSet: Set[String] = all.view.map(_.clock.show) to Set
 
   given isClockCompatible: IsClockCompatible = IsClockCompatible: clock =>
     clockStringSet.contains(clock.show)
 
   def json(using lila.core.i18n.Translator) = Json.toJson(all)
+  def glinskiJson(using lila.core.i18n.Translator) = Json.toJson(glinski)

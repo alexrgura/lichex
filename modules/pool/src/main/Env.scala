@@ -9,7 +9,9 @@ final class Env(
     newPlayer: lila.core.game.NewPlayer,
     idGenerator: lila.core.game.IdGenerator,
     hasCurrentPlayban: lila.core.playban.HasCurrentPlayban,
-    rageSitOf: lila.core.playban.RageSitOf
+    rageSitOf: lila.core.playban.RageSitOf,
+    socketKit: lila.core.socket.SocketKit,
+    glinskiGame: GlinskiPoolGame
 )(using Executor, org.apache.pekko.actor.ActorSystem, Scheduler):
 
   private val hookThieve = wire[HookThieve]
@@ -18,6 +20,8 @@ final class Env(
 
   private val gameStarter = wire[GameStarter]
 
+  private val configs = PoolList.all ::: (if glinskiGame.enabled then PoolList.glinski else Nil)
+
   val api = wire[PoolApi]
 
-  export PoolList.{ all, isClockCompatible }
+  export PoolList.isClockCompatible

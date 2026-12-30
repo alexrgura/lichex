@@ -22,7 +22,7 @@ final class HexGames(
     users: lila.user.UserRepo,
     perfsRepo: lila.user.UserPerfsRepo,
     ranking: lila.user.RankingApi
-)(using Executor) extends lila.lobby.GlinskiLobbyGame:
+)(using Executor) extends lila.lobby.GlinskiLobbyGame with lila.pool.GlinskiPoolGame:
   import HexGames.*
 
   private var settlements: Fu[Unit] = Future.successful(())
@@ -49,6 +49,15 @@ final class HexGames(
           case _ => Future.failed(IllegalArgumentException("A rated Gliński game needs two distinct accounts"))
     rating.flatMap(fields => collection.insert.one(doc ++ fields))
       .map(_ => seats.map(seat => s"/hex/game/$id#join=$seat"))
+
+  def startQuickPairing(clock: chess.Clock.Config, players: ByColor[UserId]): Fu[Option[ByColor[String]]] =
+    enabled.so:
+      users.enabledByIds(players.toList).flatMap { found =>
+        val eligible = found.filter(u => u.noBot && !u.lame).mapBy(_.id)
+        val accounts = players.map(id => eligible.get(id).map(u => GlinskiPlayer(u.id, u.username)))
+        if accounts.white.isEmpty || accounts.black.isEmpty then fuccess(None)
+        else start(clock, accounts, Color.White, Rated.Yes).map(_.some)
+      }
 
   def perf(id: UserId): Fu[Perf] = if !enabled then Future.successful(PerfDefaults.default) else
     def last(color: String) =

@@ -69,8 +69,6 @@ final class Env(
   val teamSearch: lila.teamSearch.Env = wire[lila.teamSearch.Env]
   val forum: lila.forum.Env = wire[lila.forum.Env]
   val forumSearch: lila.forumSearch.Env = wire[lila.forumSearch.Env]
-  val pool: lila.pool.Env = wire[lila.pool.Env]
-  import pool.given
   val hexGames = lila.app.hex.HexGames(
     mongo.mainDb(CollName("local_hex_game")),
     config.getOptional[Boolean]("hex.local.enabled").contains(true),
@@ -78,6 +76,8 @@ final class Env(
     user.perfsRepo,
     user.rankingApi
   )
+  val pool: lila.pool.Env = wire[lila.pool.Env]
+  import pool.given
   val lobby: lila.lobby.Env = wire[lila.lobby.Env]
   val setup: lila.setup.Env = wire[lila.setup.Env]
   val simul: lila.simul.Env = wire[lila.simul.Env]

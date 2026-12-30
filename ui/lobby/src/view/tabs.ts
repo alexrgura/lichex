@@ -3,7 +3,7 @@ import { h } from 'snabbdom';
 import { bind, type MaybeVNodes } from 'lib/view';
 
 import type LobbyController from '@/ctrl';
-import type { Tab } from '@/interfaces';
+import { glinskiPoolPrefix, type Tab } from '@/interfaces';
 
 function tab(ctrl: LobbyController, key: Tab, active: Tab, content: MaybeVNodes) {
   return h(
@@ -22,8 +22,11 @@ export default function (ctrl: LobbyController) {
   const nbMyTurn = ctrl.data.nbMyTurn;
   const active = ctrl.tab;
   const isBot = ctrl.me?.isBot;
+  const quickPairing = ctrl.pools[0]?.id.startsWith(glinskiPoolPrefix)
+    ? `${i18n.site.quickPairing} · Gliński`
+    : i18n.site.quickPairing;
   return [
-    isBot ? undefined : tab(ctrl, 'pools', active, [i18n.site.quickPairing]),
+    isBot ? undefined : tab(ctrl, 'pools', active, [quickPairing]),
     isBot ? undefined : tab(ctrl, 'real_time', active, [i18n.site.lobby]),
     isBot ? undefined : tab(ctrl, 'seeks', active, [i18n.site.correspondence]),
     active === 'now_playing' || nbPlaying || isBot

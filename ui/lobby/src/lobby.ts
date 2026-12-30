@@ -9,7 +9,7 @@ import main from './main';
 export function initModule(opts: LobbyOpts) {
   opts.appElement = document.querySelector('.lobby__app') as HTMLElement;
   opts.tableElement = document.querySelector('.lobby__table') as HTMLElement;
-  opts.pools = [
+  opts.pools ??= [
     // mirrors modules/pool/src/main/PoolList.scala
     { id: '1+0', lim: 1, inc: 0 },
     { id: '2+1', lim: 2, inc: 1 },
