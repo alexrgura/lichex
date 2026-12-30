@@ -1000,6 +1000,13 @@ object I18nKey:
     val `glinskiTryTarget`: I18nKey = "learn:glinskiTryTarget"
     val `glinskiPromoteOn`: I18nKey = "learn:glinskiPromoteOn"
     val `glinskiExercise`: I18nKey = "learn:glinskiExercise"
+    val `glinskiSafeCapture`: I18nKey = "learn:glinskiSafeCapture"
+    val `glinskiEscapeWithPiece`: I18nKey = "learn:glinskiEscapeWithPiece"
+    val `glinskiProtectPiece`: I18nKey = "learn:glinskiProtectPiece"
+    val `glinskiStartExchange`: I18nKey = "learn:glinskiStartExchange"
+    val `glinskiRecapture`: I18nKey = "learn:glinskiRecapture"
+    val `glinskiBlockCheck`: I18nKey = "learn:glinskiBlockCheck"
+    val `glinskiTryAgain`: I18nKey = "learn:glinskiTryAgain"
 
   object localAnalysis:
     val `analyse`: I18nKey = "localAnalysis:analyse"

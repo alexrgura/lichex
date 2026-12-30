@@ -26,7 +26,7 @@ const mapView = (ctrl: LearnCtrl) =>
             'div.categ_stages',
             categ.stages.map(stage => {
               const scores = ctrl.sideCtrl.stageScores(stage);
-              const hexPiece = ctrl.sideCtrl.glinskiPiece(stage);
+              const hexLesson = ctrl.sideCtrl.glinskiLesson(stage);
               const complete = ctrl.isStageIdComplete(stage.id);
               const prevComplete = ctrl.isStageIdComplete(stage.id - 1);
               const status: Status = complete ? 'done' : prevComplete || scores.length ? 'ongoing' : 'future';
@@ -34,7 +34,7 @@ const mapView = (ctrl: LearnCtrl) =>
               return h(`a.stage.${status}`, { attrs: { href: ctrl.sideCtrl.stageLink(stage) } }, [
                 status !== 'future' ? ribbon(ctrl, stage, status, scores) : undefined,
                 h('img', { attrs: { src: stage.image } }),
-                h('div.text', [h('h3', title), h('p.subtitle', hexPiece?.rule ?? stage.subtitle)]),
+                h('div.text', [h('h3', title), h('p.subtitle', hexLesson?.rule ?? stage.subtitle)]),
                 status === 'ongoing' ? h('div.attention-effect') : undefined,
               ]);
             }),
@@ -57,7 +57,9 @@ const ribbon = (ctrl: LearnCtrl, s: Stage, status: Exclude<Status, 'future'>, sc
     'span.ribbon-wrapper',
     h(
       `span.ribbon.${status}`,
-      status === 'ongoing' ? ongoingStr(ctrl, s) : makeStars(ctrl.sideCtrl.glinskiPiece(s) ? 1 : scoring.getStageRank(s, scores)),
+      status === 'ongoing'
+        ? ongoingStr(ctrl, s)
+        : makeStars(ctrl.sideCtrl.glinskiLesson(s) ? 1 : scoring.getStageRank(s, scores)),
     ),
   );
 

@@ -1,8 +1,8 @@
 import { type Prop, propWithEffect } from 'lib';
 
 import type { LearnCtrl } from './ctrl';
-import type { LearnProgress, LearnOpts } from './learn';
 import { glinskiHref, hashHref } from './hashRouting';
+import type { LearnProgress, LearnOpts } from './learn';
 import * as scoring from './score';
 import { stageIdToCategId, type Stage, list as stageList } from './stage/list';
 
@@ -26,23 +26,25 @@ export class SideCtrl {
   updateCategId = () => this.categId(this.getCategIdFromStageId() || this.categId());
 
   categoryName = (key: string, name: string): string =>
-    key === 'chess-pieces' && this.opts.glinskiPieces ? `${name} · ${i18n.variant.glinski}` : name;
+    (key === 'chess-pieces' || key === 'fundamentals') && this.opts.glinskiLessons
+      ? `${name} · ${i18n.variant.glinski}`
+      : name;
 
-  glinskiPiece = (stage: Stage) => this.opts.glinskiPieces?.[stage.key];
+  glinskiLesson = (stage: Stage) => this.opts.glinskiLessons?.[stage.key];
 
   stageScores = (stage: Stage): number[] =>
-    this.data.stages[this.glinskiPiece(stage)?.key ?? stage.key]?.scores ?? [];
+    this.data.stages[this.glinskiLesson(stage)?.key ?? stage.key]?.scores ?? [];
 
   stageProgress = (stage: Stage): [number, number] => {
-    const total = this.glinskiPiece(stage)?.count ?? stage.levels.length;
+    const total = this.glinskiLesson(stage)?.count ?? stage.levels.length;
     return [this.stageScores(stage).slice(0, total).filter(scoring.gtz).length, total];
   };
 
   stageLink = (stage: Stage): string => {
-    const piece = this.glinskiPiece(stage);
-    if (!piece) return hashHref(stage.id);
+    const lesson = this.glinskiLesson(stage);
+    if (!lesson) return hashHref(stage.id);
     const scores = this.stageScores(stage);
-    const firstIncomplete = Array.from({ length: piece.count }, (_, i) => i).find(i => !scores[i]);
+    const firstIncomplete = Array.from({ length: lesson.count }, (_, i) => i).find(i => !scores[i]);
     return glinskiHref(stage.key, firstIncomplete === undefined ? 1 : firstIncomplete + 1);
   };
 
@@ -50,7 +52,7 @@ export class SideCtrl {
     const total = stageList.reduce((sum, stage) => {
       const [done, levels] = this.stageProgress(stage);
       if (!done) return sum;
-      if (this.glinskiPiece(stage)) return sum + (10 * done) / levels;
+      if (this.glinskiLesson(stage)) return sum + (10 * done) / levels;
       const rank = scoring.getStageRank(stage, this.stageScores(stage));
       return sum + (rank === 1 ? 10 : rank === 2 ? 8 : 5);
     }, 0);

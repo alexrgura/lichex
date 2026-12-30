@@ -4,24 +4,30 @@ import { boardCoordinates, boardPosition, hexPieceUrl, type RoundPosition } from
 import type { LearnProgress } from './learn';
 import storage from './storage';
 
+interface LessonPosition extends RoundPosition {
+  check?: CellKey;
+}
+
+interface Answer {
+  move: Move & { promotion?: Role };
+  position: LessonPosition;
+}
+
 interface Step {
-  position: RoundPosition;
+  position: LessonPosition;
   destinations: Record<CellKey, CellKey[]>;
-  from: CellKey;
-  to: CellKey;
-  target: string;
+  answers: Answer[];
+  target?: CellKey;
   goal: string;
+  retry: string;
+  reply: boolean;
 }
 
 interface LessonOptions {
   key: string;
   level: number;
   progress?: LearnProgress;
-  exercise: {
-    steps: Step[];
-    finish: RoundPosition;
-    promotions: Partial<Record<Role, RoundPosition>>;
-  };
+  exercise: { steps: Step[] };
 }
 
 export function initModule({ exercise, key, level, progress }: LessonOptions): void {
@@ -30,12 +36,24 @@ export function initModule({ exercise, key, level, progress }: LessonOptions): v
   const status = document.querySelector<HTMLElement>('#hex-learn-status')!;
   const next = document.querySelector<HTMLElement>('#hex-learn-next')!;
   const promotion = document.querySelector<HTMLElement>('#hex-learn-promotion')!;
+  const retry = document.querySelector<HTMLButtonElement>('#hex-learn-retry')!;
   const results = storage(progress);
   let stepIndex = 0;
+  let replyTimer: number | undefined;
+  let promotionAnswers: Answer[] = [];
+
+  const positionView = (position: LessonPosition) => ({
+    ...boardPosition(position),
+    check: position.check,
+  });
 
   const display = () => {
     const step = exercise.steps[stepIndex];
-    return { ...boardPosition(step.position, step.destinations), target: step.to };
+    return {
+      ...boardPosition(step.position, step.destinations),
+      check: step.position.check,
+      target: step.target,
+    };
   };
 
   const board = mountHexBoard(host, display(), {
@@ -47,19 +65,38 @@ export function initModule({ exercise, key, level, progress }: LessonOptions): v
 
   function onMove(move: Move): void {
     const step = exercise.steps[stepIndex];
-    if (move.from !== step.from || move.to !== step.to) {
-      status.textContent = i18n.learn.glinskiTryTarget(step.target);
+    const answers = step.answers.filter(
+      answer => answer.move.from === move.from && answer.move.to === move.to,
+    );
+    const answer = answers[0];
+    if (!answer) {
+      status.textContent = step.retry;
       return;
     }
-    if (stepIndex + 1 < exercise.steps.length) {
-      stepIndex++;
-      showStep();
-    } else if (Object.keys(exercise.promotions).length) {
-      const preview = { ...exercise.finish, pieces: { ...exercise.finish.pieces, [step.to]: step.position.pieces[step.from] } };
+    if (answer.move.promotion) {
+      promotionAnswers = answers;
+      const preview = {
+        ...answer.position,
+        pieces: { ...answer.position.pieces, [move.to]: step.position.pieces[move.from] },
+      };
       board.setPosition(boardPosition(preview));
       promotion.hidden = false;
       promotion.querySelector<HTMLButtonElement>('button')?.focus();
-    } else void complete(exercise.finish);
+    } else advance(answer);
+  }
+
+  function advance(answer: Answer): void {
+    const step = exercise.steps[stepIndex];
+    if (stepIndex + 1 === exercise.steps.length) {
+      void complete(answer.position);
+      return;
+    }
+    stepIndex++;
+    if (step.reply) {
+      board.setPosition(positionView(answer.position));
+      status.textContent = '';
+      replyTimer = window.setTimeout(showStep, 450);
+    } else showStep();
   }
 
   function showStep(): void {
@@ -67,13 +104,12 @@ export function initModule({ exercise, key, level, progress }: LessonOptions): v
     goal.textContent = exercise.steps[stepIndex].goal;
     status.textContent = '';
     promotion.hidden = true;
+    promotionAnswers = [];
     next.hidden = true;
   }
 
-  const retry = document.querySelector<HTMLButtonElement>('#hex-learn-retry')!;
-
-  async function complete(position: RoundPosition): Promise<void> {
-    board.setPosition(boardPosition(position));
+  async function complete(position: LessonPosition): Promise<void> {
+    board.setPosition(positionView(position));
     promotion.hidden = true;
     status.textContent = i18n.learn.greatJob;
     retry.disabled = true;
@@ -91,11 +127,12 @@ export function initModule({ exercise, key, level, progress }: LessonOptions): v
 
   promotion.querySelectorAll<HTMLButtonElement>('[data-promotion]').forEach(button => {
     button.addEventListener('click', () => {
-      const position = exercise.promotions[button.dataset.promotion as Role];
-      if (position) void complete(position);
+      const answer = promotionAnswers.find(a => a.move.promotion === button.dataset.promotion);
+      if (answer) advance(answer);
     });
   });
   retry.addEventListener('click', () => {
+    window.clearTimeout(replyTimer);
     stepIndex = 0;
     showStep();
   });

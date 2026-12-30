@@ -131,3 +131,5 @@ export function stageIdToCategId(stageId: number): number | undefined {
   const maybeFound = categs.findIndex(c => c.stages.some(s => s.key === stage.key));
   return maybeFound !== -1 ? maybeFound : undefined;
 }
+
+export const stageKey = (stageId: number): string | undefined => byId[stageId]?.key;

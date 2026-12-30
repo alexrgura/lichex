@@ -50,7 +50,10 @@ function renderInStage(ctrl: SideCtrl) {
                 done && 'done',
               ].filter(Boolean);
               const summary = done
-                ? span('.stage__summary.stars', Array(4 - (ctrl.glinskiPiece(s) ? 1 : getStageRank(s, scores))).fill(icon(licon.Star)()))
+                ? span(
+                    '.stage__summary.stars',
+                    Array(4 - (ctrl.glinskiLesson(s) ? 1 : getStageRank(s, scores))).fill(icon(licon.Star)()),
+                  )
                 : hasScore
                   ? span('.stage__summary', `${completedCount} / ${total}`)
                   : null;

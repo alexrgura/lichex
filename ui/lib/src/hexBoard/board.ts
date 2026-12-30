@@ -11,6 +11,7 @@ export interface Position {
   destinations: ReadonlyMap<CellKey, ReadonlySet<CellKey>>;
   lastMove?: Move;
   target?: CellKey;
+  check?: CellKey;
 }
 
 export interface BoardOptions {
@@ -163,6 +164,7 @@ export function mountHexBoard(host: HTMLElement, initial: Position, options: Boa
       group.setAttribute('aria-label', `${options.cellLabel?.(key) ?? glinskiCoordinate(key)}: ${label}${isDestination ? ', legal destination' : ''}`);
       group.setAttribute('aria-pressed', String(selected === key));
       group.classList.toggle('hex-board__target', position.target === key);
+      group.classList.toggle('hex-board__check', position.check === key);
       group.classList.toggle('hex-board__selected', selected === key);
       group.classList.toggle('hex-board__destination', isDestination);
       group.classList.toggle('hex-board__last', position.lastMove?.from === key || position.lastMove?.to === key);

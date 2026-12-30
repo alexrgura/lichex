@@ -22,7 +22,20 @@ object StageProgress:
   opaque type Score = Int
   object Score extends OpaqueInt[Score]
 
-  val glinskiStages = Set("rook", "bishop", "queen", "king", "knight", "pawn").map("glinski-" + _)
+  val glinskiStages = Set(
+    "rook",
+    "bishop",
+    "queen",
+    "king",
+    "knight",
+    "pawn",
+    "capture",
+    "protection",
+    "combat",
+    "check1",
+    "outOfCheck",
+    "checkmate1"
+  ).map("glinski-" + _)
 
   val allStageNames = glinskiStages ++ Set(
     "bishop",

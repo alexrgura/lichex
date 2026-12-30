@@ -6,6 +6,7 @@
 .hex-board [role="button"] { cursor: pointer; outline: none; }
 .hex-board [role="button"]:focus-visible .hex-board__tile { stroke: #195b89; stroke-width: 3; }
 .hex-board__last .hex-board__tile { fill: #b4a85f; }
+.hex-board__check .hex-board__tile { fill: #c95750; }
 .hex-board__target .hex-board__tile { stroke: #ffd13b; stroke-width: 4; }
 .hex-board__selected .hex-board__tile { fill: #b8cf7b; stroke: #354827; stroke-width: 2; }
 .hex-board__marker { display: none; fill: #1e352c; opacity: .7; pointer-events: none; }

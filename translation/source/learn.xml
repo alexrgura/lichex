@@ -252,4 +252,11 @@ in two moves!</string>
   <string name="glinskiTryTarget">Try again. Aim for %s.</string>
   <string name="glinskiPromoteOn">Move to %s and choose a piece to promote to.</string>
   <string name="glinskiExercise">Exercise %1$s of %2$s</string>
+  <string name="glinskiSafeCapture">Capture an undefended black piece. Look for a capture that Black cannot immediately take back.</string>
+  <string name="glinskiEscapeWithPiece">Move your attacked piece on %s to safety.</string>
+  <string name="glinskiProtectPiece">Defend your piece on %s so that you can recapture if Black takes it.</string>
+  <string name="glinskiStartExchange">Start the exchange by capturing the pawn on %1$s with your piece on %2$s.</string>
+  <string name="glinskiRecapture">Black just captured your piece. Recapture on %s.</string>
+  <string name="glinskiBlockCheck">Get out of check by moving a piece between the attacker and your king.</string>
+  <string name="glinskiTryAgain">That move does not meet the goal. Try again.</string>
 </resources>

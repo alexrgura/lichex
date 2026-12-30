@@ -43,7 +43,7 @@ function renderMap(ctrl: LearnCtrl): VNode[] {
               hl(
                 'a',
                 { attrs: { href: ctrl.sideCtrl.stageLink(stage) } },
-                `${stage.title} — ${ctrl.sideCtrl.glinskiPiece(stage)?.rule ?? stage.subtitle}`,
+                `${stage.title} — ${ctrl.sideCtrl.glinskiLesson(stage)?.rule ?? stage.subtitle}`,
               ),
               ` (${status})`,
             ]);

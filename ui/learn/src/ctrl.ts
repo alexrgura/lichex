@@ -2,7 +2,7 @@ import { extractHashParameters, redirectGlinski } from './hashRouting';
 import type { LearnProgress, LearnOpts } from './learn';
 import { RunCtrl } from './run/runCtrl';
 import { SideCtrl } from './sideCtrl';
-import { type Stage, byId as stageById } from './stage/list';
+import { type Stage, byId as stageById, stageKey } from './stage/list';
 import { clearTimeouts } from './timeouts';
 
 export class LearnCtrl {
@@ -23,7 +23,7 @@ export class LearnCtrl {
     this.runCtrl = new RunCtrl(opts, redraw);
 
     window.addEventListener('hashchange', () => {
-      if (redirectGlinski(this.opts.glinskiPieces)) return;
+      if (redirectGlinski(this.opts.glinskiLessons, stageKey)) return;
       this.setStageLevelFromHash();
       this.sideCtrl.updateCategId();
       if (this.opts.stageId !== null) this.runCtrl.initializeLevel();
