@@ -72,7 +72,7 @@ interface GameState {
   chat: ChatLine[];
   destinations: Record<CellKey, CellKey[]>;
   autoQueen?: AutoQueen;
-  promotionPremoves?: Record<CellKey, CellKey[]> | null;
+  premoves?: Record<CellKey, CellKey[]> | null;
 }
 
 const endStatuses: Partial<Record<GameStatus, StatusName>> = {
@@ -244,7 +244,8 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
   let confirming: 'draw' | 'resign' | undefined;
   let replay: { ply: number; position: RoundPosition } | undefined;
   let replayRequest = 0;
-  let queuedPromotion: { move: Move; role: Role } | undefined;
+  let premoveChoice: Move | undefined;
+  let queuedPremove: (Move & { promotion?: Role }) | undefined;
   const autoQueen = Number(root.dataset.autoQueen ?? AutoQueen.Never) as AutoQueen;
   const boardHost = root.querySelector<HTMLElement>('#hex-board')!;
   const chat = document.querySelector<HTMLElement>('#hex-chat')!;
@@ -258,6 +259,8 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
       coordinates: boardCoordinates(),
       pieceUrl: hexPieceUrl,
       trackModifiers: true,
+      draggable: !!token,
+      onCancelPremove: cancelPremove,
       isPromotion: move => !!state && needsPromotion(state.position, move),
       onMove: chooseMove,
     },
@@ -506,9 +509,13 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
     if (!state) return;
     const position = boardPosition(
       replay?.position ?? state.position,
-      replay ? undefined : (state.promotionPremoves ?? state.destinations),
+      replay ? undefined : (state.premoves ?? state.destinations),
     );
-    board.setPosition({ ...position, target: replay ? undefined : queuedPromotion?.move.to });
+    board.setPosition({
+      ...position,
+      premove: replay ? undefined : queuedPremove,
+      premoveDestinations: !replay && !!state.premoves,
+    });
   }
 
   async function goTo(ply: number): Promise<void> {
@@ -526,6 +533,8 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
       }
     }
     promotion.dismiss();
+    premoveChoice = undefined;
+    if (replay) queuedPremove = undefined;
     displayPosition();
     redrawMoves();
     redrawActions();
@@ -692,9 +701,11 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
       board.setOrientation(orientation);
     }
     const boardChanged =
-      !state || state.revision !== next.revision || state.status !== next.status || state.seat !== next.seat;
+      !state || state.revision !== next.revision || state.status !== next.status ||
+      state.seat !== next.seat || !!state.premoves !== !!next.premoves;
     if (state && next.moves.length < state.moves.length) {
       replay = undefined;
+      queuedPremove = undefined;
       ++replayRequest;
     }
     if (state && next.takebackOffer && next.takebackOffer !== next.seat && next.takebackOffer !== state.takebackOffer)
@@ -710,8 +721,14 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
     if (boardChanged || ratingsChanged) redrawPlayers.forEach(redraw => redraw());
 
     if (boardChanged) {
-      promotion.dismiss();
-      if (next.status !== 'playing') queuedPromotion = undefined;
+      const choices = next.premoves ?? next.destinations;
+      if (!premoveChoice || next.status !== 'playing' || !choices[premoveChoice.from]?.includes(premoveChoice.to) ||
+        !needsPromotion(next.position, premoveChoice)) {
+        promotion.dismiss();
+        premoveChoice = undefined;
+      }
+      if (next.status !== 'playing' || !next.seat || (next.seat !== next.position.turn && !next.premoves))
+        queuedPremove = undefined;
       displayPosition();
       for (const color of ['white', 'black'] as const) {
         const computer = next.computer?.color === color ? next.computer : undefined;
@@ -774,13 +791,15 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
       const result = gameResult(next);
       status.classList.toggle('hex-result-status', !!result);
       status.textContent = result?.text ?? describe(next);
-      if (queuedPromotion && next.seat === next.position.turn && !busy) {
-        const { move, role } = queuedPromotion;
-        queuedPromotion = undefined;
+      if (queuedPremove && next.seat === next.position.turn && !busy) {
+        const move = queuedPremove;
+        queuedPremove = undefined;
         displayPosition();
-        if (next.status === 'playing' && next.destinations[move.from]?.includes(move.to) &&
-          needsPromotion(next.position, move))
-          void sendMove(move, role);
+        if (
+          next.status === 'playing' &&
+          next.destinations[move.from]?.includes(move.to) &&
+          needsPromotion(next.position, move) === !!move.promotion
+        ) void sendMove(move, move.promotion);
       }
       if (next.seat && next.status === 'playing' && next.computer?.color === next.position.turn)
         void playComputer(next.revision);
@@ -808,34 +827,43 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
   }
 
   function chooseMove(move: Move, ctrlKey: boolean): void {
-    if (!state?.seat || busy || replay || promotion.isOpen()) return;
+    if (!state?.seat || state.status !== 'playing' || busy || replay || promotion.isOpen()) return;
     const color = state.seat;
     const pre = state.position.turn !== color;
-    if (!needsPromotion(state.position, move)) {
-      if (!pre) void sendMove(move);
-      return;
-    }
-
-    queuedPromotion = undefined;
-    const select = (role: Role) => {
-      if (pre) {
-        queuedPromotion = { move, role };
+    const select = (role?: Role) => {
+      premoveChoice = undefined;
+      if (pre && state?.position.turn !== color) {
+        queuedPremove = { ...move, promotion: role };
         displayPosition();
       } else void sendMove(move, role);
     };
+    if (!needsPromotion(state.position, move)) return select();
+
+    if (queuedPremove) {
+      queuedPremove = undefined;
+      displayPosition();
+    }
     if (autoQueenForPromotion(state.autoQueen ?? autoQueen, pre, ctrlKey)) {
       select('queen');
       return;
     }
-    if (!pre) board.setPosition(promotionPreview(boardPosition(state.position), move));
-    promotion.show(move, color, select, displayPosition);
+    if (pre) premoveChoice = move;
+    else board.setPosition(promotionPreview(boardPosition(state.position), move));
+    promotion.show(move, color, select, () => {
+      premoveChoice = undefined;
+      displayPosition();
+    });
   }
 
-  boardHost.addEventListener('contextmenu', () => {
-    if (queuedPromotion) {
-      queuedPromotion = undefined;
-      displayPosition();
-    }
+  function cancelPremove(): void {
+    if (!queuedPremove) return;
+    queuedPremove = undefined;
+    displayPosition();
+  }
+
+  boardHost.addEventListener('contextmenu', cancelPremove);
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !event.defaultPrevented) cancelPremove();
   });
 
   async function sendMove(move: Move, promotion?: Role): Promise<void> {

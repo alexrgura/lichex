@@ -68,40 +68,52 @@ object Glinski:
 
   def promotes(cell: Cell, color: String) = !(cell + Cell(forward(color), 0)).valid
 
-  def promotionPremoves(position: Position, color: String): Map[String, List[String]] =
-    val dir = forward(color)
-    position.pieces.iterator.collect {
-      case (key, Piece(`color`, "pawn")) =>
-        val targets = Cell.parse(key).toList.flatMap { from =>
-          List(from + Cell(dir, 0), from + Cell(0, dir), from + Cell(dir, -dir))
-            .filter(to => to.valid && promotes(to, color) && position.pieces.get(to.key).forall(_.color != color))
-            .map(_.key)
-        }
-        key -> targets
-    }.filter(_._2.nonEmpty).toMap
+  private def pawnCaptures(from: Cell, dir: Int): List[Cell] =
+    List(from + Cell(0, dir), from + Cell(dir, -dir)).filter(_.valid)
+
+  private def pawnCanDouble(from: Cell, piece: Piece): Boolean =
+    initial.pieces.get(from.key).contains(piece)
+
+  private def rays(from: Cell, role: String): List[Iterator[Cell]] =
+    val directions = role match
+      case "rook" => edges
+      case "bishop" => corners
+      case "knight" => jumps
+      case _ => edges ++ corners
+    val limit = if role == "king" || role == "knight" then 1 else 10
+    directions.toList.map(direction =>
+      (1 to limit).iterator.map(distance => from + direction * distance).takeWhile(_.valid)
+    )
+
+  // Like Chessground, a premove follows the piece's geometry. The actual move is
+  // checked against occupancy and king safety after the other player has moved.
+  def premoveDestinations(position: Position, color: String): Map[String, List[String]] =
+    position.pieces.iterator.filter(_._2.color == color).flatMap { (key, piece) =>
+      Cell.parse(key).map { from =>
+        val targets = if piece.role == "pawn" then
+          val dir = forward(color)
+          val steps = if pawnCanDouble(from, piece) then List(1, 2) else List(1)
+          steps.map(n => from + Cell(n * dir, 0)).filter(_.valid) ::: pawnCaptures(from, dir)
+        else rays(from, piece.role).iterator.flatten.toList
+        key -> targets.map(_.key)
+      }.filter(_._2.nonEmpty)
+    }.toMap
 
   private def candidates(position: Position, from: Cell, piece: Piece, attacksOnly: Boolean): List[Cell] =
     if piece.role == "pawn" then
       val dir = forward(piece.color)
-      val captures = List(from + Cell(0, dir), from + Cell(dir, -dir)).filter(_.valid).filter { to =>
+      val captures = pawnCaptures(from, dir).filter { to =>
         attacksOnly || position.pieces.get(to.key).exists(_.color != piece.color) ||
           position.enPassant.exists(_.to == to.key)
       }
       val one = from + Cell(dir, 0)
       val two = from + Cell(2 * dir, 0)
       if attacksOnly || !one.valid || position.pieces.contains(one.key) then captures
-      else if two.valid && !position.pieces.contains(two.key) && initial.pieces.get(from.key).contains(piece)
+      else if two.valid && !position.pieces.contains(two.key) && pawnCanDouble(from, piece)
       then one :: two :: captures
       else one :: captures
     else
-      val directions = piece.role match
-        case "rook" => edges
-        case "bishop" => corners
-        case "knight" => jumps
-        case _ => edges ++ corners
-      val limit = if piece.role == "king" || piece.role == "knight" then 1 else 10
-      directions.toList.flatMap { direction =>
-        val ray = (1 to limit).iterator.map(distance => from + direction * distance).takeWhile(_.valid)
+      rays(from, piece.role).flatMap { ray =>
         val (empty, occupied) = ray.span(cell => !position.pieces.contains(cell.key))
         val quiet = empty.toList
         quiet ::: occupied.take(1).filter { cell =>

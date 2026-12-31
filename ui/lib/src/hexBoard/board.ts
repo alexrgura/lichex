@@ -12,6 +12,8 @@ export interface Position {
   lastMove?: Move;
   target?: CellKey;
   check?: CellKey;
+  premove?: Move;
+  premoveDestinations?: boolean;
 }
 
 export type CoordinateGuide = Move & { kind: 'file' | 'rank' | 'intersection' };
@@ -23,6 +25,8 @@ export interface BoardOptions {
   coordinates?: CoordinateMode | 'diagram';
   guides?: readonly CoordinateGuide[];
   trackModifiers?: boolean;
+  draggable?: boolean;
+  onCancelPremove?: () => void;
   isPromotion?: (move: Move) => boolean;
   onMove: (move: Move, ctrlKey: boolean) => void;
   onSelect?: (key: CellKey) => void;
@@ -290,12 +294,14 @@ export function mountHexBoard(host: HTMLElement, initial: Position, options: Boa
       const piece = position.pieces.get(key);
       const isDestination = !!destinations && destinations.has(key);
       const label = piece ? `${piece.color} ${piece.role}` : 'empty';
-      group.setAttribute('aria-label', `${options.cellLabel?.(key) ?? glinskiCoordinate(key)}: ${label}${isDestination ? ', legal destination' : ''}`);
+      group.setAttribute('aria-label', `${options.cellLabel?.(key) ?? glinskiCoordinate(key)}: ${label}${isDestination ? (position.premoveDestinations ? ', premove destination' : ', legal destination') : ''}`);
       group.setAttribute('aria-pressed', String(selected === key));
       group.classList.toggle('hex-board__target', position.target === key);
       group.classList.toggle('hex-board__check', position.check === key);
       group.classList.toggle('hex-board__selected', selected === key);
       group.classList.toggle('hex-board__destination', isDestination);
+      group.classList.toggle('hex-board__premove-destination', isDestination && !!position.premoveDestinations);
+      group.classList.toggle('hex-board__premove', position.premove?.from === key || position.premove?.to === key);
       group.classList.toggle('hex-board__last', position.lastMove?.from === key || position.lastMove?.to === key);
       if (piece) {
         image.setAttribute('href', options.pieceUrl(piece));
@@ -319,7 +325,82 @@ export function mountHexBoard(host: HTMLElement, initial: Position, options: Boa
       selected = selected !== key && position.pieces.has(key) && position.destinations.has(key) ? key : undefined;
       selectedWithControl = !!selected && ctrlKey;
       render();
+      if (!selected) options.onCancelPremove?.();
     }
+  }
+
+  let drag: { pointer: number; from: CellKey; x: number; y: number; ctrlKey: boolean; started: boolean } | undefined;
+  let suppressClick = false;
+  const ghost = svg('image');
+  ghost.classList.add('hex-board__drag-ghost');
+  ghost.setAttribute('width', '38');
+  ghost.setAttribute('height', '38');
+  ghost.setAttribute('visibility', 'hidden');
+
+  function stopDrag() {
+    if (!drag) return;
+    views.get(drag.from)?.group.classList.remove('hex-board__drag-origin');
+    ghost.setAttribute('visibility', 'hidden');
+    if (board.hasPointerCapture(drag.pointer)) board.releasePointerCapture(drag.pointer);
+    drag = undefined;
+  }
+
+  if (options.draggable) {
+    board.classList.add('hex-board--draggable');
+    board.addEventListener('pointerdown', event => {
+      suppressClick = false;
+      if (event.button !== 0) return;
+      const from = pointerCell(board, event, orientation);
+      if (!from || !position.destinations.has(from)) return;
+      drag = {
+        pointer: event.pointerId,
+        from,
+        x: event.clientX,
+        y: event.clientY,
+        ctrlKey: event.ctrlKey || controlDown,
+        started: false,
+      };
+    });
+    board.addEventListener('pointermove', event => {
+      if (drag?.pointer !== event.pointerId) return;
+      if (!drag.started && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 4) return;
+      const transform = board.getScreenCTM();
+      const piece = position.pieces.get(drag.from);
+      if (!transform || !piece) return;
+      if (!drag.started) {
+        drag.started = true;
+        selected = drag.from;
+        render();
+        board.setPointerCapture(event.pointerId);
+        views.get(drag.from)?.group.classList.add('hex-board__drag-origin');
+        ghost.setAttribute('href', options.pieceUrl(piece));
+        ghost.removeAttribute('visibility');
+        drawing.clear();
+      }
+      const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(transform.inverse());
+      ghost.setAttribute('x', String(point.x - 19));
+      ghost.setAttribute('y', String(point.y - 19));
+    });
+    board.addEventListener('pointerup', event => {
+      if (drag?.pointer !== event.pointerId) return;
+      const { from, ctrlKey, started } = drag;
+      stopDrag();
+      if (!started) return;
+      suppressClick = true;
+      selected = undefined;
+      render();
+      const to = pointerCell(board, event, orientation);
+      if (to && position.destinations.get(from)?.has(to))
+        options.onMove({ from, to }, ctrlKey || event.ctrlKey || controlDown);
+      else options.onCancelPremove?.();
+    });
+    board.addEventListener('pointercancel', stopDrag);
+    board.addEventListener('lostpointercapture', stopDrag);
+    board.addEventListener('click', event => {
+      if (!suppressClick) return;
+      suppressClick = false;
+      event.stopPropagation();
+    }, true);
   }
 
   for (const cell of cells) {
@@ -371,6 +452,7 @@ export function mountHexBoard(host: HTMLElement, initial: Position, options: Boa
       } else if (event.key === 'Escape') {
         selected = undefined;
         render();
+        options.onCancelPremove?.();
       } else {
         const direction = keyboardDirections[event.key];
         if (!direction) return;
@@ -400,6 +482,7 @@ export function mountHexBoard(host: HTMLElement, initial: Position, options: Boa
     }
 
     event.preventDefault();
+    event.stopPropagation();
     primaryPress = { key, ctrlKey: true, handled: true };
     drawing.clear();
     views.get(key)?.group.focus();
@@ -424,11 +507,13 @@ export function mountHexBoard(host: HTMLElement, initial: Position, options: Boa
     board.append(coordinates);
   }
   board.append(drawing.layer);
+  if (options.draggable) board.append(ghost);
   host.append(board);
   render();
 
   return {
     setPosition(next: Position) {
+      stopDrag();
       position = next;
       selected = undefined;
       render();
@@ -441,6 +526,7 @@ export function mountHexBoard(host: HTMLElement, initial: Position, options: Boa
       drawing.redraw();
     },
     destroy() {
+      stopDrag();
       modifiers.abort();
       board.remove();
     },
