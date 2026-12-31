@@ -9,7 +9,7 @@ import type { PositionResult, TreeNode, TreeNodeBase } from './types';
 
 // mutates and returns the node
 export const completeNode =
-  (variant: VariantKey) =>
+  (variant: VariantKey, glinski = false) =>
   (from: TreeNodeBase): TreeNode => {
     const node = from as TreeNode;
     node.id ||= node.uci ? scalachessCharPair(parseUci(node.uci)!) : '';
@@ -17,11 +17,11 @@ export const completeNode =
     node.pos ||= memoize(() =>
       parseFen(node.fen).chain(setup => setupPosition(lichessRules(variant), setup)),
     );
-    node.dests = memoize(() => computeDests(node.pos(), variant === 'chess960'));
-    node.drops = memoize(() => computeDrops(variant, node.pos()));
-    node.check = memoize(() => computeCheck(node.pos()));
-    node.outcome ||= memoize(() => computeOutcome(node.pos()));
-    node.children.forEach(completeNode(variant));
+    node.dests = memoize(() => (glinski ? new Map() : computeDests(node.pos(), variant === 'chess960')));
+    node.drops = memoize(() => (glinski ? [] : computeDrops(variant, node.pos())));
+    node.check = memoize(() => !glinski && computeCheck(node.pos()));
+    node.outcome ||= memoize(() => (glinski ? undefined : computeOutcome(node.pos())));
+    node.children.forEach(completeNode(variant, glinski));
     return node;
   };
 

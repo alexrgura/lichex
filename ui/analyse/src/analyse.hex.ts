@@ -1,5 +1,5 @@
 import { isComposing } from 'lib';
-import { glinskiCoordinate, mountHexBoard, type CellKey, type Color } from 'lib/hexBoard/board';
+import { glinskiCoordinate, mountHexBoard, type Color } from 'lib/hexBoard/board';
 import {
   boardCoordinates,
   boardPosition,
@@ -7,16 +7,20 @@ import {
   moveNotation,
   needsPromotion,
   type RecordedMove,
-  type RoundPosition,
 } from 'lib/hexBoard/game';
 import { mountHexPromotion, promotionPreview } from 'lib/hexBoard/promotion';
 import { licon } from 'lib/licon';
 import { promoteLine } from 'lib/tree/ops';
 import type { TreeNodeLite } from 'lib/tree/types';
 import { bind, dataIcon, hl, mountApp, onInsert } from 'lib/view';
-import { json, jsonHeader, xhrHeader, url } from 'lib/xhr';
+import { url } from 'lib/xhr';
 
 import { parseHexPgn, renderHexPgn } from './hexPgn';
+import {
+  hexAnalysisHeaders as analysisHeaders,
+  loadHexPosition,
+  type HexAnalysisPosition as AnalysisPosition,
+} from './hexPosition';
 import { HexZero } from './hexZero';
 import { SettingsCtrl } from './settingsCtrl';
 import { moveContextAction, openMoveContextMenu } from './treeView/contextMenu';
@@ -33,16 +37,6 @@ import {
   type LecotEvaluation,
 } from './view/hexEngine';
 import { renderAnalysisMoveList } from './view/moveList';
-
-interface AnalysisPosition {
-  position: RoundPosition;
-  fen: string;
-  ply: number;
-  destinations: Record<CellKey, CellKey[]>;
-  status: 'playing' | 'checkmate' | 'stalemate';
-  check: boolean;
-  move?: RecordedMove;
-}
 
 interface AnalysisNode {
   id: string;
@@ -67,19 +61,8 @@ function sameMove(a: RecordedMove | undefined, b: RecordedMove): boolean {
   return a?.from === b.from && a.to === b.to && a.promotion === b.promotion;
 }
 
-const analysisHeaders = { ...jsonHeader, ...xhrHeader, 'Content-Type': 'application/json' };
-
-function loadPosition(node: AnalysisNode, fen?: string, move?: RecordedMove): Promise<AnalysisPosition> {
-  return json('/hex/analysis', {
-    method: 'POST',
-    headers: analysisHeaders,
-    body: JSON.stringify({
-      fen,
-      line: lineTo(node).map(({ from, to, promotion }) => ({ from, to, promotion })),
-      move,
-    }),
-  });
-}
+const loadPosition = (node: AnalysisNode, fen?: string, move?: RecordedMove) =>
+  loadHexPosition(fen, lineTo(node), move);
 
 async function searchLecot(fen: string, { depth, seconds }: SearchOptions): Promise<LecotEvaluation> {
   const response = await fetch('/hex/analysis/engine', {
@@ -589,6 +572,8 @@ function setup(root: HTMLElement): void {
     node.ply = data.ply;
     current = node;
     fenDraft = undefined;
+    const editor = root.querySelector<HTMLAnchorElement>('#hex-analysis-editor');
+    if (editor) editor.href = url('/hex/editor', { fen: data.fen, color: orientation });
     for (let child = node; child.parent; child = child.parent) child.parent.preferred = child;
     board.setPosition(boardPosition(data.position, data.destinations));
     const turn = data.position.turn === 'white' ? i18n.site.whitePlays : i18n.site.blackPlays;

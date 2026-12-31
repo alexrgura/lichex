@@ -98,6 +98,7 @@ export interface StudyFeatures {
 }
 
 export interface StudyChapterConfig {
+  glinski?: boolean;
   id: string;
   name: string;
   orientation?: Color; // defaults to white
@@ -128,10 +129,12 @@ export interface StudyChapterServerEval {
   version?: number;
 }
 
+export type ChapterVariant = VariantKey | 'glinski';
+
 interface StudyChapterSetup {
   gameId?: string;
   variant: {
-    key: VariantKey;
+    key: ChapterVariant;
     name: string;
   };
   orientation: Color;
@@ -213,6 +216,7 @@ export interface ChapterData {
   name: string;
   game?: string;
   variant?: VariantKey;
+  glinski?: boolean;
   fen?: FEN | null;
   pgn?: string;
   orientation: Orientation;

@@ -212,14 +212,15 @@ final class Study(
       study <- env.relay.api.reconfigureStudy(studyFromDb, chapter)
       previews <- withChapters.optionFu(env.study.preview.jsonList(study.id))
       _ <- env.user.lightUserApi.preloadMany(study.members.ids.toList)
-      pov = userAnalysisC.makePov(chapter.root.fen.some, chapter.setup.variant)
+      initialFen = (!chapter.setup.isGlinski).option(chapter.root.fen)
+      pov = userAnalysisC.makePov(initialFen, chapter.setup.variant)
       analysis <- chapterAnalysis(sc)
       division = analysis.isDefined.option(env.study.serverEvalMerger.divisionOf(chapter))
       baseData <- env.analyse.externalEngine.withExternalEngines(
         env.round.jsonView.userAnalysisJson(
           pov,
           ctx.pref,
-          chapter.root.fen.some,
+          initialFen,
           chapter.setup.orientation,
           owner = false,
           opening = none,
@@ -232,6 +233,7 @@ final class Study(
     yield WithChapter(study, chapter) -> JsData(
       study = studyJson,
       analysis = baseData
+        .add("glinski" -> chapter.setup.isGlinski.option(true))
         .add("treeParts" -> partitionTreeWriter(chapter.root, lichobile = lichobile).some)
         .add("analysis" -> analysis.map:
           env.analyse.jsonView
@@ -313,7 +315,9 @@ final class Study(
             if owner.isEmpty && contrib.isEmpty then createStudy(data)
             else
               val back = HTTPRequest.referer.orElse:
-                data.fen.map(fen => editorC.editorUrl(fen, data.variant | chess.variant.Variant.default))
+                data.fen.map: fen =>
+                  if data.isGlinski then s"/hex/editor?fen=${java.net.URLEncoder.encode(fen.value, java.nio.charset.StandardCharsets.UTF_8)}"
+                  else editorC.editorUrl(fen, data.variant.flatMap(_.square) | chess.variant.Variant.default)
               Ok.page(views.study.ui.create(data, owner, contrib, back, views.site.message.apply))
         yield res
     )
@@ -551,7 +555,8 @@ final class Study(
     Found(env.study.api.byIdWithChapter(id, chapterId)):
       case WithChapter(study, chapter) =>
         CanView(study):
-          env.study.gifExport
+          if chapter.setup.isGlinski then fuccess(BadRequest("GIF export is unavailable for Gliński chapters"))
+          else env.study.gifExport
             .ofChapter(chapter, theme, piece, showGlyphs)
             .map: stream =>
               Ok.chunked(stream)

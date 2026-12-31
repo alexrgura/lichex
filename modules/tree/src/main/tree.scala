@@ -1,7 +1,7 @@
 package lila.tree
 
 import alleycats.Zero
-import chess.format.pgn.{ Comment as CommentStr, Glyph as BaseGlyph, Glyphs as BaseGlyphs }
+import chess.format.pgn.{ Comment as CommentStr, Glyph as BaseGlyph, Glyphs as BaseGlyphs, SanStr }
 import chess.format.{ Fen, Uci, UciCharPair, UciPath }
 import chess.variant.{ Crazyhouse, Variant }
 import chess.{ Centis, Ply, Square }
@@ -13,6 +13,7 @@ import scala.annotation.tailrec
 import scala.util.matching.Regex
 
 import lila.core.LightUser
+import lila.core.hex.{ Glinski, HexFen }
 import lila.tree.Node.{ Comment, Comments, Gamebook, Shapes }
 
 /* The mainline is the first node. If the first node has `forceVariation` then all nodes are variations.
@@ -142,6 +143,8 @@ sealed trait Node:
   // implementation dependent
   def idOption: Option[UciCharPair]
   def moveOption: Option[Uci.WithSan]
+  def sanOption: Option[SanStr]
+  def hexMove: Option[Glinski.Move]
 
   // who's color plays next
   def color = ply.turn
@@ -164,6 +167,8 @@ case class Root(
 
   def idOption = None
   def moveOption = None
+  def sanOption = None
+  def hexMove = None
   def comp = false
   def forceVariation = false
 
@@ -280,9 +285,11 @@ object Root:
 case class Clock(centis: Centis, trust: Option[Boolean] = none):
   def positive = centis >= Centis(0)
 
+case class HexMove(move: Glinski.Move, san: SanStr)
+
 case class Branch(
     ply: Ply,
-    move: Uci.WithSan,
+    move: Uci.WithSan | HexMove,
     fen: Fen.Full,
     eval: Option[Eval] = None,
     shapes: Node.Shapes = Node.Shapes(Nil),
@@ -298,9 +305,20 @@ case class Branch(
     startingComments: Node.Comments = Node.Comments(Nil)
 ) extends Node:
 
-  val id = UciCharPair(move.uci)
+  val id = move match
+    case square: Uci.WithSan => UciCharPair(square.uci)
+    case hex: HexMove => HexFen.moveId(hex.move)
   def idOption = Some(id)
-  def moveOption = Some(move)
+  def moveOption = move match
+    case square: Uci.WithSan => Some(square)
+    case _: HexMove => None
+  def hexMove = move match
+    case hex: HexMove => Some(hex.move)
+    case _: Uci.WithSan => None
+  def san = move match
+    case square: Uci.WithSan => square.san
+    case hex: HexMove => hex.san
+  def sanOption = Some(san)
 
   // NOT `Branches` as it does not represent one mainline move and variations
   // but only mainline moves
@@ -380,7 +398,7 @@ case class Branch(
       forceVariation = n.forceVariation || forceVariation
     )
 
-  override def toString = s"$ply.${move.san}${forceVariation.so(" FV")} (Branches: $children)"
+  override def toString = s"$ply.${san}${forceVariation.so(" FV")} (Branches: $children)"
 
 object Node:
 
@@ -545,9 +563,10 @@ object Node:
           "ply" -> ply,
           "fen" -> fen
         )
-        .add("id", lichobile.so(idOption))
+        .add("id", (lichobile || hexMove.isDefined).so(idOption))
         .add("uci", moveOption.map(_.uci.uci))
-        .add("san", moveOption.map(_.san))
+        .add("hexMove", hexMove.map(HexFen.writeMove))
+        .add("san", sanOption)
         .add("eval", eval.flatMap(evals.json))
         .add("comments", comments.nonEmpty.option(comments))
         .add("startingComments", startingComments.nonEmpty.option(startingComments))

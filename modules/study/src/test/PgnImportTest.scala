@@ -63,7 +63,7 @@ class PgnImportTest extends LilaTest:
       .assertRight: parsed =>
         val e5 = parsed.root.mainline(1)
         assertEquals(parsed.root.mainlineNodeList.map(_.ply.value), List(0, 1, 2))
-        assertEquals(e5.children.toList.map(_.move.san.value), List("Nf3"))
+        assertEquals(e5.children.toList.map(_.san.value), List("Nf3"))
         assert(e5.children.toList.head.forceVariation)
         assertEquals(Helpers.rootToPgn(parsed.root).value, exported)
 
@@ -92,10 +92,10 @@ class PgnImportTest extends LilaTest:
     StudyPgnImport
       .result("1. e4 e5 2. c4 (2. c4 Nf6) (2. c4 d6) 2... Nc6", Nil)
       .assertRight: parsed =>
-        assertEquals(parsed.root.mainline.map(_.move.san.value), List("e4", "e5", "c4", "Nc6"))
+        assertEquals(parsed.root.mainline.map(_.san.value), List("e4", "e5", "c4", "Nc6"))
         val c4 = parsed.root.mainline(2)
         assert(!c4.forceVariation)
-        assertEquals(c4.children.toList.map(_.move.san.value), List("Nc6", "Nf6", "d6"))
+        assertEquals(c4.children.toList.map(_.san.value), List("Nc6", "Nf6", "d6"))
 
   test("starting comment before the first move of a subvariation"):
     StudyPgnImport
@@ -106,7 +106,7 @@ class PgnImportTest extends LilaTest:
         val e6 = c4.children.toList(1)
         assertEquals(e5.startingComments.value, Nil)
         assertEquals(e6.startingComments.value.map(_.text), Comment.from(List("or")))
-        assertEquals(e6.move.san.value, "e6")
+        assertEquals(e6.san.value, "e6")
         assertEquals(
           Helpers.rootToPgn(parsed.root).value,
           "1. e4 (1. c4 e5 ( { or } 1... e6))"
@@ -213,7 +213,7 @@ Rad1 {[%clk 1:24:50]} b6 {[%clk 1:09:49]} 18. g4 {[%clk 1:03:52]} *""",
   import lila.tree.{ Node, Branch }
   extension (node: Node)
     def next: Branch = node.children.first.get
-    def nextSans: List[String] = node.children.toList.map(_.move.san.value)
+    def nextSans: List[String] = node.children.toList.map(_.san.value)
 
   test("merge duplicated children from engine analysis variations (issue #20342)"):
     val bugPgn = """
@@ -231,7 +231,7 @@ Rad1 {[%clk 1:24:50]} b6 {[%clk 1:09:49]} 18. g4 {[%clk 1:03:52]} *""",
       .assertRight: parsed =>
         val gxh3 = parsed.root.next.next.next
 
-        assertEquals(gxh3.move.san.value, "gxh3")
+        assertEquals(gxh3.san.value, "gxh3")
 
         assertEquals(gxh3.nextSans, List("Kf5", "f5", "g5"))
 
@@ -263,7 +263,7 @@ Rad1 {[%clk 1:24:50]} b6 {[%clk 1:09:49]} 18. g4 {[%clk 1:03:52]} *""",
         val nf3 = e5.next
         val nc6 = nf3.next
 
-        assertEquals(nc6.move.san.value, "Nc6")
+        assertEquals(nc6.san.value, "Nc6")
         assertEquals(nf3.nextSans, List("Nc6", "d6"))
         assertEquals(nc6.nextSans, List("d4", "Bb5", "Bc4"))
         val expectedPgn =

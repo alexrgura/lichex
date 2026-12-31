@@ -269,7 +269,7 @@ final class StudyApi(
       .nodeAt(position.path)
       .so: fromNode =>
         args
-          .node(position.chapter.setup.variant, fromNode.fen)
+          .node(position.chapter.setup, fromNode.fen)
           .map(_.withoutChildren)
           .fold(
             err => fufail(err.toString),
@@ -298,7 +298,7 @@ final class StudyApi(
                             _.addNode(
                               position.ref,
                               node,
-                              chapter.setup.variant,
+                              chapter.setup,
                               sticky = opts.sticky,
                               relay,
                               who
@@ -625,6 +625,7 @@ final class StudyApi(
         _ <- raiseIf(!study.canContribute(who.u))(ErrorMsg("No permission to add chapter"))
         count <- chapterRepo.countByStudyId(study.id)
         _ <- raiseIf(Study.maxChapters <= count)(ErrorMsg("Too many chapters"))
+        _ <- raiseIf(data.isGlinski && data.hexPosition.isEmpty)(ErrorMsg("Invalid Gliński FEN"))
         _ <- data.initial.so:
           chapterRepo
             .firstByStudy(study.id)
@@ -680,9 +681,9 @@ final class StudyApi(
         chapterRepo.byIdAndStudy(data.id, studyId).flatMapz { chapter =>
           val newChapter = chapter.copy(
             name = Chapter.fixName(data.name),
-            practice = data.isPractice.option(true),
-            gamebook = data.isGamebook.option(true),
-            conceal = (chapter.conceal, data.isConceal) match
+            practice = (!chapter.setup.isGlinski && data.isPractice).option(true),
+            gamebook = (!chapter.setup.isGlinski && data.isGamebook).option(true),
+            conceal = (chapter.conceal, !chapter.setup.isGlinski && data.isConceal) match
               case (None, true) => chapter.root.ply.some
               case (Some(_), false) => None
               case _ => chapter.conceal
@@ -769,7 +770,7 @@ final class StudyApi(
   )(using me: Me): Fu[Boolean] =
     byIdWithChapter(studyId, chapterId).flatMapz:
       case Study.WithChapter(study, chapter) =>
-        study.isRelay.not.so:
+        (!study.isRelay && !chapter.setup.isGlinski).so:
           Contribute(me, study):
             for
               parsed <- chapterMaker.toStudyPgn(study, pgn, me.userId, strict = true)

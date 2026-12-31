@@ -175,7 +175,7 @@ export default class ExplorerCtrl {
   setNode = () => {
     const wait = this.directInteraction ? 50 : 350;
     this.directInteraction = false;
-    if (!this.enabled()) return;
+    if (this.root.isGlinski || !this.enabled()) return;
     this.gameMenu(null);
     const node = this.root.node;
     if (

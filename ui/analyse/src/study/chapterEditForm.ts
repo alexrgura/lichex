@@ -141,7 +141,7 @@ function viewLoaded(ctrl: StudyChapterEditForm, data: StudyChapterConfig): VNode
           COLORS.map(color => option(color, data.orientation || '')(i18n.site[color])),
         ),
       ]),
-      div('.form-group.form-half', { class: { none: ctrl.isBroadcast } }, [
+      div('.form-group.form-half', { class: { none: ctrl.isBroadcast || !!data.glinski } }, [
         label('.form-label', { for: 'chapter-mode' }, i18n.study.analysisMode),
         select(
           '#chapter-mode.form-control',

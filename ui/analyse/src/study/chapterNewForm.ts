@@ -38,6 +38,7 @@ import type {
   ChapterData,
   ChapterMode,
   ChapterTab,
+  ChapterVariant,
   Orientation,
   StudyChapter,
   StudyTour,
@@ -65,16 +66,17 @@ const boardFen = (fen: FEN): string | undefined =>
 
 export class StudyChapterNewForm {
   readonly multiPgnMax = 64;
-  variants: Variant[] = [];
+  variants: { key: ChapterVariant; name: string }[] = [];
   private dialog?: Dialog<StudyChapterNewForm>;
   initial = toggle(false);
   tab = storedProp<ChapterTab>('analyse.study.form.tab', 'init', str => str as ChapterTab);
   editor: LichessEditor | null = null;
   editorFen: Prop<FEN | null> = prop(null);
+  private typedFen?: FEN;
   isDefaultName = toggle(true);
   orientation: Color | 'automatic' = 'automatic';
   chess960Position: Prop<number> = prop(518); // 518 = standard chess starting position
-  selectedVariant: Prop<VariantKey> = prop('standard');
+  selectedVariant: Prop<ChapterVariant> = prop('standard');
 
   constructor(
     private readonly send: StudySocketSend,
@@ -95,15 +97,15 @@ export class StudyChapterNewForm {
     this.dialog?.close();
   };
 
-  setVariant = (v: VariantKey) => {
+  setVariant = (v: ChapterVariant) => {
     this.selectedVariant(v);
     // racing kings boards always have white at the bottom, see AnalyseCtrl.bottomColor
     if (v === 'racingKings') this.orientation = 'white';
   };
 
   // an untouched starting position is replaced by the starting position of the new variant
-  setEditorVariant = (from: VariantKey, to: VariantKey) => {
-    if (!this.editor) return;
+  setEditorVariant = (from: ChapterVariant, to: ChapterVariant) => {
+    if (!this.editor || from === 'glinski' || to === 'glinski') return;
     const isStart = boardFen(this.editor.getFen()) === boardFen(startFen(from));
     this.editor.setVariant(to);
     if (isStart && from !== to) this.editor.setFen(startFen(to));
@@ -118,7 +120,7 @@ export class StudyChapterNewForm {
   loadVariants = () => {
     if (!this.variants.length)
       xhrVariants().then(vs => {
-        this.variants = vs;
+        this.variants = this.isBroadcast ? vs : [...vs, { key: 'glinski', name: i18n.variant.glinski }];
         this.redraw();
       });
   };
@@ -172,7 +174,9 @@ export class StudyChapterNewForm {
     this.loadVariants();
     this.initial(initial);
     this.isDefaultName(true);
+    this.typedFen = undefined;
     this.setVariant(this.currentChapter().setup.variant.key);
+    if (this.selectedVariant() === 'glinski' && this.tab() === 'edit') this.setTab('init');
     this.chess960Position(518);
     const study = this.root.study!;
     const makeTab = (key: ChapterTab, name: string, title: string) => {
@@ -225,7 +229,9 @@ export class StudyChapterNewForm {
               const submitted = await this.submit({
                 name: fieldValue(e, 'name'),
                 game: fieldValue(e, 'game'),
-                variant: fieldValue(e, 'variant') as VariantKey,
+                variant:
+                  this.selectedVariant() === 'glinski' ? undefined : (fieldValue(e, 'variant') as VariantKey),
+                glinski: !gameOrPgn && this.selectedVariant() === 'glinski' ? true : undefined,
                 pgn: fieldValue(e, 'pgn'),
                 orientation: fieldValue(e, 'orientation') as Orientation,
                 mode: fieldValue(e, 'mode') as ChapterMode,
@@ -258,7 +264,9 @@ export class StudyChapterNewForm {
             ]),
             div('.tabs-horiz', { role: 'tablist', key: this.tab() }, [
               makeTab('init', i18n.study.empty, i18n.study.startFromInitialPosition),
-              makeTab('edit', i18n.study.editor, i18n.study.startFromCustomPosition),
+              ...(this.selectedVariant() === 'glinski'
+                ? []
+                : [makeTab('edit', i18n.study.editor, i18n.study.startFromCustomPosition)]),
               makeTab('game', 'URL', i18n.study.loadAGameByUrl),
               makeTab('fen', 'FEN', i18n.study.loadAPositionFromFen),
               makeTab('pgn', 'PGN', i18n.study.loadAGameFromPgn),
@@ -275,7 +283,8 @@ export class StudyChapterNewForm {
                     insert(vnode) {
                       xhrJson('/editor.json').then(async data => {
                         data.el = vnode.elm;
-                        data.fen = dlg.ctx.root.node.fen;
+                        data.fen =
+                          dlg.ctx.typedFen ?? (dlg.ctx.root.isGlinski ? undefined : dlg.ctx.root.node.fen);
                         data.embed = true;
                         data.options = {
                           inlineCastling: true,
@@ -321,26 +330,35 @@ export class StudyChapterNewForm {
             this.tab() === 'fen' &&
               div('.form-group', [
                 input('text')('#chapter-fen.form-control', {
-                  value: this.root.node.fen,
+                  required: true,
+                  value:
+                    this.typedFen ??
+                    ((this.selectedVariant() === 'glinski') === this.root.isGlinski
+                      ? this.root.node.fen
+                      : ''),
                   placeholder: i18n.study.loadAPositionFromFen,
                   spellcheck: 'false',
                   hook: onInsert((el: HTMLInputElement) => {
                     el.addEventListener('change', () => el.reportValidity());
                     el.addEventListener('input', () => {
-                      if (parseFen(el.value.trim()).isOk) {
+                      if (dlg.ctx.selectedVariant() === 'glinski' || parseFen(el.value.trim()).isOk) {
                         el.setCustomValidity('');
-                        dlg.ctx.root.node.fen = el.value;
+                        dlg.ctx.typedFen = el.value;
                       } else el.setCustomValidity('Invalid FEN');
                     });
                   }),
                 }),
-                button(
-                  '.button-link.preview-in-editor',
-                  {
-                    hook: bind('click', () => this.tab('edit'), this.redraw),
-                  },
-                  [icon(licon.Eye)('.text'), i18n.study.editor],
-                ),
+                ...(this.selectedVariant() === 'glinski'
+                  ? []
+                  : [
+                      button(
+                        '.button-link.preview-in-editor',
+                        {
+                          hook: bind('click', () => this.tab('edit'), this.redraw),
+                        },
+                        [icon(licon.Eye)('.text'), i18n.study.editor],
+                      ),
+                    ]),
               ]),
             this.tab() === 'pgn' &&
               div('.form-group', [
@@ -388,9 +406,11 @@ export class StudyChapterNewForm {
                   {
                     disabled: gameOrPgn,
                     hook: bind('change', e => {
-                      const v = (e.target as HTMLSelectElement).value as VariantKey;
+                      const v = (e.target as HTMLSelectElement).value as ChapterVariant;
                       this.setEditorVariant(this.selectedVariant(), v);
                       this.setVariant(v);
+                      this.typedFen = undefined;
+                      if (v === 'glinski' && this.tab() === 'edit') this.setTab('init');
                       if (v === 'racingKings') this.editor?.setOrientation('white');
                       if (v !== 'chess960') this.chess960Position(518);
                       this.redraw();
@@ -398,7 +418,7 @@ export class StudyChapterNewForm {
                   },
                   gameOrPgn
                     ? [option('standard', '')(i18n.study.automatic)]
-                    : this.variants.map(v => option(v.key, currentChapter.setup.variant.key)(v.name)),
+                    : this.variants.map(v => option(v.key, this.selectedVariant())(v.name)),
                 ),
               ]),
               div('.form-group.form-half', [
@@ -456,13 +476,17 @@ export class StudyChapterNewForm {
                   }),
                 ]),
               ]),
-            div('.form-group', { class: { none: this.isBroadcast } }, [
-              label('.form-label', { for: 'chapter-mode' }, i18n.study.analysisMode),
-              select(
-                '#chapter-mode.form-control',
-                modeChoices.map(c => option(c[0], mode)(c[1])),
-              ),
-            ]),
+            div(
+              '.form-group',
+              { class: { none: this.isBroadcast || this.selectedVariant() === 'glinski' } },
+              [
+                label('.form-label', { for: 'chapter-mode' }, i18n.study.analysisMode),
+                select(
+                  '#chapter-mode.form-control',
+                  modeChoices.map(c => option(c[0], mode)(c[1])),
+                ),
+              ],
+            ),
             div('.form-actions.single', [button('.button', { type: 'submit' }, i18n.study.createChapter)]),
           ],
         ),

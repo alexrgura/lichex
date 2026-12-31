@@ -76,7 +76,7 @@ export function view(root: AnalyseCtrl): VNode {
 
   return h(
     'div.study__comments',
-    { hook: onInsert(() => root.enableWiki(root.data.game.variant.key === 'standard')) },
+    { hook: onInsert(() => root.enableWiki(!root.isGlinski && root.data.game.variant.key === 'standard')) },
     [
       currentComments(root, !study.members.canContribute()),
       h('form.form3', [

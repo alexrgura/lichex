@@ -55,8 +55,8 @@ final class JsonView(
             "setup" -> chapter.setup,
             "tags" -> chapter.tagsExport,
             "features" -> Json.obj(
-              "computer" -> allowed(_.computer),
-              "explorer" -> allowed(_.explorer)
+              "computer" -> (!chapter.setup.isGlinski && allowed(_.computer)),
+              "explorer" -> (!chapter.setup.isGlinski && allowed(_.explorer))
             )
           )
           .add("description", chapter.description)
@@ -76,6 +76,7 @@ final class JsonView(
         "orientation" -> c.setup.orientation
       )
       .add("description", c.description)
+      .add("glinski", c.setup.isGlinski.option(true))
       .pipe(addChapterMode(c))
 
   def pagerData(s: Study.WithChaptersAndLiked) =
@@ -212,7 +213,16 @@ object JsonView:
     Json.arr(t.name.toString, t.value)
   given Writes[chess.format.pgn.Tags] = Writes: tags =>
     JsArray(tags.value.map(Json.toJson))
-  private given OWrites[Chapter.Setup] = Json.writes
+  private given OWrites[Chapter.Setup] = OWrites: setup =>
+    Json
+      .obj(
+        "variant" -> (if setup.isGlinski then
+          Json.obj("key" -> "glinski", "name" -> "Gliński’s Hexagonal Chess", "short" -> "Gliński")
+        else Json.toJson(setup.variant)),
+        "orientation" -> setup.orientation
+      )
+      .add("gameId", setup.gameId)
+      .add("fromFen", setup.fromFen)
 
   private[study] given Writes[Position.Ref] = Json.writes
   private[study] given Writes[Study.Liking] = Json.writes

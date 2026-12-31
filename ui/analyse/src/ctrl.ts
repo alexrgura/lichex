@@ -240,7 +240,9 @@ export default class AnalyseCtrl implements CevalHandler {
     this.synthetic = data.game.id === 'synthetic';
     this.ongoing = !this.synthetic && playable(data);
     const prevTree = merge && this.tree.root;
-    this.tree = makeTree(treeReconstruct(this.data.treeParts, this.variantKey, this.data.sidelines));
+    this.tree = makeTree(
+      treeReconstruct(this.data.treeParts, this.variantKey, this.data.sidelines, this.isGlinski),
+    );
     if (prevTree) this.tree.merge(prevTree);
     treeOps.updateAll(this.tree.root, this.ensureServerEvalNodes);
     const mainline = treeOps.mainlineNodeList(this.tree.root);
@@ -265,6 +267,10 @@ export default class AnalyseCtrl implements CevalHandler {
 
   get promotion(): PromotionCtrl {
     return this.nav.promotion;
+  }
+
+  get isGlinski(): boolean {
+    return !!this.data.glinski;
   }
 
   get variantKey(): VariantKey {
@@ -635,7 +641,7 @@ export default class AnalyseCtrl implements CevalHandler {
     this.redraw();
     const queuedUci = this.pvUciQueue.shift();
     if (queuedUci) this.playUci(queuedUci, this.pvUciQueue);
-    else this.chessground.playPremove();
+    else this.chessground?.playPremove();
   }
 
   async deleteNode(path: TreePath): Promise<void> {
@@ -779,6 +785,7 @@ export default class AnalyseCtrl implements CevalHandler {
   }
 
   isCevalAllowed = () =>
+    !this.isGlinski &&
     !this.ongoing &&
     (!this.study || this.study.isCevalAllowed()) &&
     (this.synthetic || !playable(this.data)) &&
@@ -1085,14 +1092,16 @@ export default class AnalyseCtrl implements CevalHandler {
   showBestMoveArrows = () => this.settings.showBestMoveArrows && !this.retro?.hideComputerLine(this.node);
 
   boardEditorUrl = () =>
-    this.data.userAnalysis
-      ? '/editor?' +
-        new URLSearchParams({
-          fen: this.node.fen,
-          variant: this.data.game.variant.key,
-          color: this.chessground.state.orientation,
-        })
-      : `/game/${this.data.game.id}/edit?fen=${this.node.fen}`;
+    this.isGlinski
+      ? '/hex/editor?' + new URLSearchParams({ fen: this.node.fen, color: this.bottomColor() })
+      : this.data.userAnalysis
+        ? '/editor?' +
+          new URLSearchParams({
+            fen: this.node.fen,
+            variant: this.data.game.variant.key,
+            color: this.chessground.state.orientation,
+          })
+        : `/game/${this.data.game.id}/edit?fen=${this.node.fen}`;
 
   canAnalyseMainline(): boolean {
     return !this.ongoing && this.mainline.length > 4 && (this.study?.isCevalAllowed() ?? !this.synthetic);

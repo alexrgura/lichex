@@ -20,7 +20,7 @@ private object RelayInputSanity:
   private def fixDgtKingsInTheCenter(games: RelayGames): RelayGames = games.map: game =>
     game.copy(
       root = game.root.takeMainlineWhile: node =>
-        !dgtBoggusKingMoveRegex.matches(node.move.san.value) ||
+        !dgtBoggusKingMoveRegex.matches(node.san.value) ||
           !Fen.read(game.variant, node.fen).forall { sit =>
             sit.checkOf(!sit.color).yes // the king that moved is in check
           }

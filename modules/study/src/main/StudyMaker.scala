@@ -14,7 +14,7 @@ final private class StudyMaker(
 )(using Executor):
 
   def apply(data: StudyMaker.ImportGame, withRatings: Boolean)(using me: Me): Fu[Study.WithChapter] =
-    data.form.gameId
+    data.form.gameId.filterNot(_ => data.form.isGlinski)
       .so(gameRepo.gameWithInitialFen)
       .flatMap:
         case Some(WithInitialFen(game, initialFen)) =>
@@ -46,7 +46,8 @@ final private class StudyMaker(
         ChapterMaker.Data(
           game = none,
           name = StudyChapterName("Chapter 1"),
-          variant = data.form.variant,
+          variant = data.form.variant.flatMap(_.square),
+          glinski = data.form.isGlinski.option(true),
           fen = data.form.fen,
           pgn = data.form.pgnStr,
           orientation = data.form.orientation | ChapterMaker.Orientation.Auto,

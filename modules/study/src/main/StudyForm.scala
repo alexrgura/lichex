@@ -8,6 +8,7 @@ import play.api.data.Forms.*
 import play.api.data.format.Formatter
 
 import lila.common.Form.{ cleanNonEmptyText, defaulting, formatter, into, tagifyValues, typeIn, given }
+import lila.core.hex.HexFen
 import lila.core.study.Visibility
 
 object StudyForm:
@@ -55,18 +56,35 @@ object StudyForm:
       "description" -> optional(boolean)
     )(FormData.apply)(unapply)
 
+  enum StudyVariant(val key: String, val square: Option[Variant]):
+    case Glinski extends StudyVariant("glinski", None)
+    case Square(variant: Variant) extends StudyVariant(variant.key.value, Some(variant))
+
+  given Formatter[StudyVariant] = formatter.stringOptionFormatter(
+    _.key,
+    key =>
+      if key == "glinski" then Some(StudyVariant.Glinski)
+      else Variant(Variant.LilaKey(key)).map(StudyVariant.Square.apply)
+  )
+
   object importGame:
 
     lazy val form = Form(
       mapping(
         "gameId" -> optional(of[GameId]),
         "orientation" -> optional(of[ChapterMaker.Orientation]),
-        "fen" -> optional(lila.common.Form.fen.playable(strict = false)),
+        "fen" -> optional(lila.common.Form.fen.mapping),
         "pgn" -> optional(nonEmptyText.into[PgnStr]),
-        "variant" -> optional(of[Variant]),
+        "variant" -> optional(of[StudyVariant]),
         "as" -> optional(nonEmptyText),
         "mode" -> optional(of[ChapterMaker.Mode])
-      )(Data.apply)(unapply)
+      )(Data.apply)(unapply).verifying(
+        "Invalid position",
+        data =>
+          data.fen.forall: fen =>
+            if data.isGlinski then HexFen.read(fen.value).exists(_.ply < Node.MAX_PLIES)
+            else Fen.read(fen).exists(_.playable(strict = false))
+      )
     )
 
     case class Data(
@@ -74,7 +92,7 @@ object StudyForm:
         orientation: Option[ChapterMaker.Orientation] = None,
         fen: Option[Fen.Full] = None,
         pgnStr: Option[PgnStr] = None,
-        variant: Option[Variant] = None,
+        variant: Option[StudyVariant] = None,
         asStr: Option[String] = None,
         mode: Option[ChapterMaker.Mode] = None
     ):
@@ -83,11 +101,13 @@ object StudyForm:
         case Some(studyId) => As.ChapterOf(StudyId(studyId))
 
       def isNewStudy = as == As.NewStudy
+      def isGlinski = variant.contains(StudyVariant.Glinski)
 
       def toChapterData = ChapterMaker.Data(
         name = StudyChapterName(""),
         game = gameId.map(_.value),
-        variant = variant,
+        variant = variant.flatMap(_.square),
+        glinski = isGlinski.option(true),
         fen = fen,
         pgn = pgnStr,
         orientation = orientation | ChapterMaker.Orientation.Auto,

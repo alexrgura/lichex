@@ -27,7 +27,9 @@ export class StudyShare {
 
   studyId = this.data.id;
 
-  variantKey = this.data.chapter.setup.variant.key;
+  get variantKey() {
+    return this.data.chapter.setup.variant.key;
+  }
 
   chapter = this.currentChapter;
   isPrivate = () => this.data.visibility === 'private';
@@ -140,39 +142,41 @@ export function view(ctrl: StudyShare): VNode {
         `/study/${studyId}/${chapter.id}.pgn?clocks=false&comments=false&variations=false`,
         i18n.study.copyRawChapterPgn,
       ),
-      hl(
-        'a.button.text',
-        {
-          attrs: {
-            ...dataIcon(licon.Download),
-            href: xhrUrl(site.asset.baseUrl() + '/export/fen.gif', {
-              fen: currentNode.fen,
-              color: ctrl.bottomColor(),
-              lastMove: currentNode.uci,
-              variant: ctrl.variantKey,
-              theme: document.body.dataset.board,
-              piece: document.body.dataset.pieceSet,
-            }),
-            download: true,
+      ctrl.variantKey !== 'glinski' &&
+        hl(
+          'a.button.text',
+          {
+            attrs: {
+              ...dataIcon(licon.Download),
+              href: xhrUrl(site.asset.baseUrl() + '/export/fen.gif', {
+                fen: currentNode.fen,
+                color: ctrl.bottomColor(),
+                lastMove: currentNode.uci,
+                variant: ctrl.variantKey,
+                theme: document.body.dataset.board,
+                piece: document.body.dataset.pieceSet,
+              }),
+              download: true,
+            },
           },
-        },
-        i18n.site.board,
-      ),
-      hl(
-        'a.button.text',
-        {
-          attrs: {
-            ...dataIcon(licon.Download),
-            href: xhrUrl(`/study/${studyId}/${chapter.id}.gif`, {
-              theme: document.body.dataset.board,
-              piece: document.body.dataset.pieceSet,
-              showGlyphs: true,
-            }),
-            download: true,
+          i18n.site.board,
+        ),
+      ctrl.variantKey !== 'glinski' &&
+        hl(
+          'a.button.text',
+          {
+            attrs: {
+              ...dataIcon(licon.Download),
+              href: xhrUrl(`/study/${studyId}/${chapter.id}.gif`, {
+                theme: document.body.dataset.board,
+                piece: document.body.dataset.pieceSet,
+                showGlyphs: true,
+              }),
+              download: true,
+            },
           },
-        },
-        'GIF',
-      ),
+          'GIF',
+        ),
     ]),
     hl('form.form3', [
       (relay
@@ -205,34 +209,35 @@ export function view(ctrl: StudyShare): VNode {
               'More options for embedding a broadcast',
             ),
           ])
-        : isPrivate || // study embed
-          hl('div.form-group', [
-            hl('div.form-label', [
-              hl('label', i18n.study.embedInYourWebsite),
-              hl(
-                'a.form-help.text',
-                {
-                  attrs: {
-                    href: '/developers#embed-study',
-                    target: '_blank',
-                    ...dataIcon(licon.InfoCircle),
+        : isPrivate || ctrl.variantKey === 'glinski'
+          ? undefined // square-board study embed
+          : hl('div.form-group', [
+              hl('div.form-label', [
+                hl('label', i18n.study.embedInYourWebsite),
+                hl(
+                  'a.form-help.text',
+                  {
+                    attrs: {
+                      href: '/developers#embed-study',
+                      target: '_blank',
+                      ...dataIcon(licon.InfoCircle),
+                    },
                   },
-                },
-                i18n.study.readMoreAboutEmbedding,
+                  i18n.study.readMoreAboutEmbedding,
+                ),
+              ]),
+              copyMeInput(
+                !isPrivate
+                  ? `<iframe ${
+                      ctrl.gamebook ? 'width="320" height="320"' : 'width="600" height="371"'
+                    } src="${baseUrl()}${addPly(
+                      `/study/embed/${studyId}/${chapter.id}`,
+                    )}" frameborder=0></iframe>`
+                  : i18n.study.onlyPublicStudiesCanBeEmbedded,
+                { inputAttrs: { readonly: true, disabled: isPrivate } },
               ),
+              fromPly(ctrl),
             ]),
-            copyMeInput(
-              !isPrivate
-                ? `<iframe ${
-                    ctrl.gamebook ? 'width="320" height="320"' : 'width="600" height="371"'
-                  } src="${baseUrl()}${addPly(
-                    `/study/embed/${studyId}/${chapter.id}`,
-                  )}" frameborder=0></iframe>`
-                : i18n.study.onlyPublicStudiesCanBeEmbedded,
-              { inputAttrs: { readonly: true, disabled: isPrivate } },
-            ),
-            fromPly(ctrl),
-          ]),
     ]),
     hl('div.form-group', [
       hl('label.form-label', 'FEN'),

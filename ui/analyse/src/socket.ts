@@ -1,3 +1,4 @@
+import type { RecordedMove } from 'lib/hexBoard/game';
 import { ops as treeOps } from 'lib/tree/tree';
 import type { Shape } from 'lib/tree/types';
 
@@ -47,7 +48,7 @@ export interface StudySocketSendParams {
   clearVariations: (chapterId: string) => void;
   sortChapters: (chapterIds: string[]) => void;
   setTag: (d: { chapterId: string; name: string; value: string }) => void;
-  anaMove: (d: AnaMove & MoveOpts) => void;
+  anaMove: (d: (AnaMove | (ReqPosition & { hex: RecordedMove })) & MoveOpts) => void;
   anaDrop: (d: AnaDrop & MoveOpts) => void;
   opening: (d: { fen: FEN }) => void;
   like: (d: { liked: boolean }) => void;

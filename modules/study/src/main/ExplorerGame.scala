@@ -28,7 +28,8 @@ final private class ExplorerGameApi(
       ref: ExplorerGameRef,
       by: UserId
   ): Fu[Option[(Chapter, UciPath)]] =
-    if position.chapter.isOverweight then
+    if position.chapter.setup.isGlinski then fuccess(none)
+    else if position.chapter.isOverweight then
       logger.error(s"Overweight chapter ${study.id}/${position.chapter.id}")
       fuccess(none)
     else
@@ -156,7 +157,7 @@ private object ExplorerGameApi:
   ): Option[Branch] =
     val setup = chess.Position.AndFullMoveNumber(variant, parent.fen)
     val sources = nodes.toVector
-    val (result, error) = setup.position.foldRight(nodes.map(_.move.uci), parent.ply)(
+    val (result, error) = setup.position.foldRight(nodes.flatMap(_.moveOption.map(_.uci)), parent.ply)(
       none[Branch],
       (step, acc) =>
         val source = sources((step.ply - parent.ply - 1).value)

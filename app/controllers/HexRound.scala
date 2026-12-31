@@ -8,7 +8,8 @@ import play.api.mvc.{ AnyContent, RequestHeader, Result }
 import play.api.routing.Router
 
 import lila.app.{ *, given }
-import lila.app.hex.{ Glinski, HexFen, HexGames, LecotEngine, ZeroEngine }
+import lila.app.hex.{ HexGames, LecotEngine, ZeroEngine }
+import lila.core.hex.{ Glinski, HexFen }
 import lila.core.chat.PublicSource
 import lila.db.dsl.*
 import lila.rating.Perf.given
@@ -63,6 +64,7 @@ final class HexRound(env: Env) extends LilaController(env):
     case Route("GET", "/hex") => index
     case Route("GET", "/hex/correspondence") => correspondence
     case Route("GET", "/hex/rating") => rating
+    case Route("GET", "/hex/editor") => editor
     case Route("GET", "/hex/analysis") => freeAnalysis
     case Route("POST", "/hex/analysis") => analysePosition
     case Route("POST", "/hex/analysis/import") => importAnalysis
@@ -113,6 +115,10 @@ final class HexRound(env: Env) extends LilaController(env):
           Ok.page(views.hexRound.waiting(id, clock))
       case None => fuccess(NotFound)
 
+  private def editor = Open:
+    val state = get("fen").flatMap(HexFen.read) | HexFen.initial
+    Ok.page(views.hexRound.editor(state, getColor("color") | Color.white))
+
   private def freeAnalysis = Open:
     Ok.page(views.hexRound.analysis(None, Nil, get("fen"), engine.available, zeroAvailable))
 
@@ -147,7 +153,15 @@ final class HexRound(env: Env) extends LilaController(env):
               }
             }
             fuccess(step.fold(BadRequest("Illegal move in analysis line")) { (state, recorded) =>
-              noStore(Ok(analysisPositionJson(state, recorded)))
+              val studyMove = for
+                played <- move
+                parent <- before
+              yield Json.obj(
+                "id" -> HexFen.moveId(played).toString,
+                "san" -> HexFen.notation(parent, played, state),
+                "hexMove" -> HexFen.writeMove(played)
+              )
+              noStore(Ok(analysisPositionJson(state, recorded).add("studyMove" -> studyMove)))
             })
 
   private def analysisPositionJson(state: HexFen.State, recorded: Option[JsObject] = None): JsObject =

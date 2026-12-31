@@ -1,5 +1,7 @@
 package lila.app.hex
 
+import lila.core.hex.{ Glinski, HexFen }
+
 import java.nio.file.{ Files, Path }
 import java.util.concurrent.Semaphore
 import scala.concurrent.{ ExecutionContext, Future, blocking }

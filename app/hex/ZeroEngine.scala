@@ -1,5 +1,7 @@
 package lila.app.hex
 
+import lila.core.hex.{ Glinski, HexFen }
+
 import java.io.File
 import java.util.concurrent.TimeUnit
 import scala.concurrent.{ ExecutionContext, Future, blocking }

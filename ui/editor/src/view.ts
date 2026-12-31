@@ -268,12 +268,19 @@ function controls(ctrl: EditorCtrl, state: EditorState): VNode {
                 on: {
                   change(e) {
                     const value = (e.target as HTMLSelectElement).value;
+                    if (value === 'glinski') {
+                      location.assign('/hex/editor');
+                      return;
+                    }
                     if (value === 'chess960') ctrl.setRandom960Position();
                     ctrl.setVariant(value as VariantKey);
                   },
                 },
               },
-              variants.map(variant => variantOption(variant, ctrl.variant)),
+              [
+                ...variants.map(variant => variantOption(variant, ctrl.variant)),
+                option('glinski', '')(i18n.variant.glinski),
+              ],
             ),
           ]),
           chess960PositionIdSelector,

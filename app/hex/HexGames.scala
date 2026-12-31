@@ -1,5 +1,7 @@
 package lila.app.hex
 
+import lila.core.hex.Glinski
+
 import java.util.UUID
 
 import scala.concurrent.Future

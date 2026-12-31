@@ -3,6 +3,7 @@ package views
 import play.api.libs.json.{ JsObject, Json }
 
 import lila.app.UiEnv.{ *, given }
+import lila.core.hex.{ Glinski, HexFen }
 import lila.rating.PerfType
 
 object hexRound:
@@ -130,6 +131,28 @@ object hexRound:
         )
 
 
+  def editor(state: HexFen.State, orientation: Color)(using Context) =
+    import Glinski.given
+    Page(s"${trans.site.boardEditor.txt()} • ${PerfType.Glinski.trans}")
+      .css("editor", "analyse.hex")
+      .js(PageModule("analyse.hexEditor", Json.obj(
+        "fen" -> state.fen,
+        "initial" -> Glinski.initial,
+        "position" -> state.position,
+        "color" -> orientation.name
+      )))
+      .flag(_.zoom):
+        main(id := "board-editor", cls := "hex-editor")(
+          st.nav(cls := "tabs-horiz")(
+            a(href := routes.Editor.index)(trans.variant.standard()),
+            a(href := "/hex/editor", cls := "active", attr("aria-current") := "page")(PerfType.Glinski.trans)
+          ),
+          div(cls := "board-editor")(
+            div(id := "hex-editor-board", cls := "hex-study-board"),
+            div(id := "hex-editor-tools")
+          )
+        )
+
   def analysis(
       gameId: Option[String],
       moves: List[JsObject],
@@ -161,6 +184,9 @@ object hexRound:
           div(cls := "analyse__underboard")(div(id := "hex-analysis-inputs")),
           st.aside(cls := "analyse__side")(
             views.analyse.ui.variantSelector(None, includeHex = true),
+            a(cls := "button button-metal hex-analysis__back", id := "hex-analysis-editor", href := "/hex/editor")(
+              trans.site.boardEditor()
+            ),
             gameId.map(id =>
               a(cls := "button button-metal hex-analysis__back", href := s"/hex/game/$id")("Back to game")
             )

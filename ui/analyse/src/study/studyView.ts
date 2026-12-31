@@ -272,7 +272,8 @@ function buttons(root: AnalyseCtrl): VNode {
           count: (root.node.glyphs || []).length,
           shouldBlurIfPrimaryClick: true,
         }),
-      (canContribute || root.mainlineAnalysis) &&
+      !root.isGlinski &&
+        (canContribute || root.mainlineAnalysis) &&
         toolButton({
           ctrl,
           tab: 'serverEval',

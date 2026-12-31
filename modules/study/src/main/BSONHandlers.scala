@@ -9,11 +9,12 @@ import reactivemongo.api.bson.*
 
 import scala.util.Success
 
+import lila.core.hex.HexFen
 import lila.db.BSON
 import lila.db.BSON.{ Reader, Writer }
 import lila.db.dsl.{ *, given }
 import lila.tree.Node.{ Comment, Comments, Gamebook, Glyph as NodeGlyph, Glyphs as NodeGlyphs, Shape, Shapes }
-import lila.tree.{ Branch, Branches, Clock, Root }
+import lila.tree.{ Branch, Branches, Clock, HexMove, Root }
 
 object BSONHandlers:
 
@@ -153,8 +154,9 @@ object BSONHandlers:
     import Node.BsonFields as F
     for
       ply <- doc.getAsOpt[Ply](F.ply)
-      uci <- doc.getAsOpt[Uci](F.uci)
       san <- doc.getAsOpt[SanStr](F.san)
+      move <- doc.getAsOpt[String](F.hexMove).flatMap(HexFen.readMove).map(HexMove(_, san))
+        .orElse(doc.getAsOpt[Uci](F.uci).map(Uci.WithSan(_, san)))
       fen <- doc.getAsOpt[Fen.Full](F.fen)
       shapes = doc.getAsOpt[Shapes](F.shapes).getOrElse(Shapes.empty)
       comments = doc.getAsOpt[Comments](F.comments).getOrElse(Comments.empty)
@@ -168,7 +170,7 @@ object BSONHandlers:
       comp = ~doc.getAsOpt[Boolean](F.comp)
     yield Branch(
       ply = ply,
-      move = Uci.WithSan(uci, san),
+      move = move,
       fen = fen,
       shapes = shapes,
       comments = comments,
@@ -189,8 +191,9 @@ object BSONHandlers:
     val w = new Writer
     bdoc(
       F.ply -> n.ply,
-      F.uci -> n.move.uci,
-      F.san -> n.move.san,
+      F.uci -> n.moveOption.map(_.uci),
+      F.hexMove -> n.hexMove.map(HexFen.writeMove),
+      F.san -> n.san,
       F.fen -> n.fen,
       F.shapes -> n.shapes.nonEmpty.option(n.shapes),
       F.comments -> n.comments.nonEmpty.option(n.comments),

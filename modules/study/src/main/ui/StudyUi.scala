@@ -27,7 +27,7 @@ final class StudyUi(helpers: Helpers)(endpoints: AnalyseEndpoints):
       streamers: Option[Tag]
   )(using ctx: Context) =
     Page(s.name.value)
-      .css("analyse.study")
+      .css("analyse.study", "analyse.hex")
       .css(ctx.pref.hasKeyboardMove.option("keyboardMove"))
       .css(ctx.blind.option("round.nvui"))
       .i18n(_.study)
@@ -59,11 +59,11 @@ final class StudyUi(helpers: Helpers)(endpoints: AnalyseEndpoints):
           title = s.name.value,
           url = routeUrl(routes.Study.show(s.id)),
           description = s"A chess study by ${titleNameOrId(s.ownerId)}",
-          image = fenThumbnailUrl(
+          image = (!chapter.setup.isGlinski).option(fenThumbnailUrl(
             chapter.root.fen.opening,
             chapter.setup.orientation.some,
             chapter.setup.variant
-          ).some
+          ))
         )
       ):
         frag(

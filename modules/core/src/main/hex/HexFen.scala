@@ -1,4 +1,4 @@
-package lila.app.hex
+package lila.core.hex
 
 import Glinski.{ Cell, EnPassant, Move, Piece, Position }
 
@@ -47,6 +47,32 @@ object HexFen:
       val turn = if position.turn == "white" then "w" else "b"
       val ep = position.enPassant.flatMap(ep => names.get(ep.to)).getOrElse("-")
       s"$placement $turn $ep $halfmoves $fullmoves"
+
+  private val squareIndex = columns.flatten.zipWithIndex.map((cell, index) => cell.key -> index).toMap
+  private val promotionRoles = Vector("queen", "rook", "bishop", "knight")
+
+  // Use two BMP characters so hex moves fit study paths, outside the square-board UCI alphabet
+  // and with no special meaning in MongoDB field names. The order is part of the stored format.
+  def moveId(move: Move): chess.format.UciCharPair =
+    chess.format.UciCharPair(
+      (0xe000 + squareIndex(move.from)).toChar,
+      (0xe000 + squareIndex(move.to) + 91 * move.promotion.fold(0)(promotionRoles.indexOf(_) + 1)).toChar
+    )
+
+  def writeMove(move: Move): String =
+    names(move.from) + names(move.to) + move.promotion.fold("")(role => letters(role).toString)
+
+  def notation(state: State, move: Move, after: State): String =
+    val role = state.position.pieces(move.from).role
+    val capture = state.position.pieces.contains(move.to) ||
+      (role == "pawn" && state.position.enPassant.exists(_.to == move.to))
+    val suffix =
+      if Glinski.inCheck(after.position, after.position.turn) then
+        if Glinski.destinations(after.position).isEmpty then "#" else "+"
+      else ""
+    (if role == "pawn" then "" else letters(role).toUpper.toString) +
+      names(move.from) + (if capture then "x" else "-") + names(move.to) +
+      move.promotion.fold("")(r => "=" + letters(r).toUpper) + suffix
 
   val initial = State(Glinski.initial, 0, 1)
 

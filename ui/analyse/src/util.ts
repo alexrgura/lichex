@@ -9,8 +9,9 @@ export function treeReconstruct(
   parts: TreeNodeBase[],
   variant: VariantKey,
   sidelines?: TreeNode[][],
+  glinski = false,
 ): TreeNode {
-  const completer = completeNode(variant);
+  const completer = completeNode(variant, glinski);
   const root = completer(parts[0]);
   let node = root;
   for (let i = 1; i < parts.length; i++) {

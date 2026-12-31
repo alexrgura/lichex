@@ -346,7 +346,7 @@ export default class StudyCtrl {
 
   configurePractice = () => {
     if (!this.data.chapter.practice && this.ctrl.practice) this.ctrl.togglePractice();
-    if (this.data.chapter.practice) {
+    if (this.data.chapter.practice && !this.ctrl.isGlinski) {
       // rebuild it, as the player color it captured may not match the new chapter
       this.ctrl.practice = undefined;
       this.ctrl.togglePractice(true);
@@ -706,7 +706,7 @@ export default class StudyCtrl {
     },
     addNode: d => {
       const position = d.p;
-      const node = completeNode(this.ctrl.variantKey)(d.n);
+      const node = completeNode(this.ctrl.variantKey, this.ctrl.isGlinski)(d.n);
       const who = d.w;
       const sticky = d.s;
       if (d.relayPath === '!') d.relayPath = d.p.path + d.n.id;
@@ -719,7 +719,7 @@ export default class StudyCtrl {
         if (sticky && !this.vm.mode.sticky) this.redraw();
         return;
       }
-      if (sticky && who?.s === site.sri) {
+      if (sticky && who?.s === site.sri && !this.ctrl.isGlinski) {
         this.data.position.path = position.path + node.id;
         return;
       }
@@ -730,6 +730,7 @@ export default class StudyCtrl {
         this.ctrl.tree.promoteAt(d.relayPath, true);
       if (sticky) this.data.position.path = newPath;
       if (
+        (node.hexMove && who?.s === site.sri && position.path === this.ctrl.path) ||
         (sticky && this.vm.mode.sticky) ||
         (position.path === this.ctrl.path &&
           (position.path === treePath.fromNodeList(this.ctrl.mainline) || d.relayPath === newPath))

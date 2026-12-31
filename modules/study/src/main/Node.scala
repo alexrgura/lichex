@@ -9,6 +9,7 @@ object Node:
   object BsonFields:
     val ply = "p"
     val uci = "u"
+    val hexMove = "hm"
     val san = "s"
     val fen = "f"
     val check = "c"

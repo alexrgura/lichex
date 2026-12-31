@@ -4,6 +4,7 @@ import type { TreePath } from 'lib/tree/types';
 import { type VNode, type LooseVNodes, onInsert, hl, dataIcon, svgIcon } from 'lib/view';
 
 import type AnalyseCtrl from '@/ctrl';
+import { renderHexPgn } from '@/hexPgn';
 import { renderNodesPgn } from '@/pgnExport';
 import * as studyView from '@/study/studyView';
 import { patch, nodeFullName } from '@/view/util';
@@ -166,10 +167,14 @@ function actions(ctrl: AnalyseCtrl, path: TreePath): LooseVNodes {
     moveContextAction(
       licon.Clipboard,
       onMainline ? i18n.site.copyMainLinePgn : i18n.site.copyVariationPgn,
-      () =>
-        navigator.clipboard.writeText(
-          renderNodesPgn(ctrl.data.game, ctrl.tree.getNodeList(path), !onMainline),
-        ),
+      () => {
+        const nodes = ctrl.tree.getNodeList(path);
+        return navigator.clipboard.writeText(
+          ctrl.isGlinski
+            ? renderHexPgn(ctrl.tree.root, ctrl.tree.root.fen, nodes, !onMainline)
+            : renderNodesPgn(ctrl.data.game, nodes, !onMainline),
+        );
+      },
       () => ctrl.pendingCopy({ eventPath: path, withVariations: !onMainline }),
       () => ctrl.pendingCopy(null),
     ),

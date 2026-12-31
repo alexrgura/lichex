@@ -1,7 +1,6 @@
 package lila.study
 
 import chess.format.Fen
-import chess.variant.Variant
 
 import lila.core.id.RelayRoundId
 import lila.tree.Branch
@@ -23,7 +22,7 @@ case class GetRelayInfo(roundId: RelayRoundId, promise: Promise[Option[RelayInfo
 case class AddNode(
     studyId: StudyId,
     positionRef: Position.Ref,
-    node: (Variant, Fen.Full) => Either[chess.ErrorStr, Branch],
+    node: (Chapter.Setup, Fen.Full) => Either[chess.ErrorStr, Branch],
     opts: MoveOpts,
     relay: Option[Chapter.Relay] = None
 )(using val who: Who)

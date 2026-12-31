@@ -3,10 +3,12 @@ package lila.study
 import chess.ErrorStr
 import chess.format.{ Fen, Uci, UciPath }
 import chess.variant.Variant
+import chess.format.pgn.SanStr
 import play.api.libs.json.*
 
 import lila.common.Json.given
-import lila.tree.Branch
+import lila.core.hex.{ Glinski, HexFen }
+import lila.tree.{ Branch, HexMove }
 
 trait AnaAny:
   def branch(variant: Variant, fen: Fen.Full): Either[ErrorStr, Branch]
@@ -47,3 +49,17 @@ object AnaMove:
       chapterId = d.get[StudyChapterId]("ch"),
       promotion = d.str("promotion").flatMap(chess.Role.promotable)
     )
+
+
+private object AnaHexMove:
+  def branch(move: Glinski.Move)(setup: Chapter.Setup, fen: Fen.Full): Either[ErrorStr, Branch] =
+    val played = for
+      before <- setup.isGlinski.so(HexFen.read(fen.value))
+      after <- before.play(move)
+    yield Branch(
+      ply = chess.Ply(after.ply),
+      move = HexMove(move, SanStr(HexFen.notation(before, move, after))),
+      fen = Fen.Full(after.fen),
+      crazyData = none
+    )
+    played.toRight(ErrorStr("Illegal Gliński move"))

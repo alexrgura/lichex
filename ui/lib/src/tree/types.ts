@@ -51,6 +51,7 @@ export interface TreeNodeBase {
   children?: TreeNodeBase[];
   ply: Ply;
   uci?: Uci;
+  hexMove?: string;
   fen: FEN;
   comments?: TreeComment[];
   startingComments?: TreeComment[];

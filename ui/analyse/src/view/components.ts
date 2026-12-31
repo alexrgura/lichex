@@ -31,6 +31,7 @@ import type { ConcealOf } from '../interfaces';
 import * as pgnExport from '../pgnExport';
 import { renderPgnError } from '../pgnImport';
 import serverSideUnderboard from '../serverSideUnderboard';
+import { renderHexStudyBoard } from '../study/hexBoard';
 import type RelayCtrl from '../study/relay/relayCtrl';
 import { findTag } from '../study/studyChapters';
 import type StudyCtrl from '../study/studyCtrl';
@@ -89,7 +90,7 @@ export function renderMain(
 ): VNode {
   const isRelay = defined(ctrl.study?.relay);
   return hl(
-    'main.analyse.variant-' + ctrl.data.game.variant.key,
+    'main.analyse.variant-' + (ctrl.isGlinski ? 'glinski' : ctrl.data.game.variant.key),
     {
       attrs: {
         'data-active-tool': ctrl.activeControlBarTool(),
@@ -149,7 +150,7 @@ export const renderBoard = ({ ctrl, study, playerBars, playerStrips }: ViewConte
     [
       playerStrips,
       playerBars?.[ctrl.bottomIsWhite() ? 1 : 0],
-      chessground.render(ctrl),
+      ctrl.isGlinski ? renderHexStudyBoard(ctrl) : chessground.render(ctrl),
       playerBars?.[ctrl.bottomIsWhite() ? 0 : 1],
       ctrl.promotion.view(ctrl.data.game.variant.key === 'antichess'),
     ],

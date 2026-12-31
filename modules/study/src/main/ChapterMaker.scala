@@ -5,6 +5,7 @@ import chess.format.pgn.{ PgnStr, Tags }
 import chess.variant.Variant
 
 import lila.core.game.Namer
+import lila.core.hex.HexFen
 import lila.core.id.GameFullId
 import lila.tree.{ Branches, Root }
 
@@ -29,6 +30,7 @@ final private class ChapterMaker(
       nameOrder: Option[Int] = None
   ): Fu[Chapter] =
     data.game
+      .filterNot(_ => data.isGlinski)
       .so(parseGame)
       .flatMap:
         case None => fromFenOrPgnOrBlank(study, data, order, userId)
@@ -37,7 +39,35 @@ final private class ChapterMaker(
         if c.name.value.isEmpty then c.copy(name = Chapter.defaultName(nameOrder | order)) else c
 
   def fromFenOrPgnOrBlank(study: Study, data: Data, order: Int, userId: UserId): Fu[Chapter] =
-    data.pgn.filter(_.value.trim.nonEmpty) match
+    if data.isGlinski then
+      if data.pgn.exists(_.value.trim.nonEmpty) || data.game.exists(_.trim.nonEmpty) then
+        fufail(StudyValidationException("Create a Gliński chapter from the starting position or a FEN"))
+      else
+        data.hexPosition.fold(fufail(StudyValidationException("Invalid Gliński FEN"))): state =>
+          val root = Root(
+            ply = chess.Ply(state.ply),
+            fen = Fen.Full(state.fen),
+            crazyData = none
+          )
+          fuccess(Chapter.make(
+            studyId = study.id,
+            name = data.name,
+            setup = Chapter.Setup(
+              none,
+              Variant.default,
+              resolveOrientation(data, root, userId),
+              fromFen = data.fen.isDefined.option(true),
+              glinski = true.some
+            ),
+            root = root,
+            tags = Tags.empty,
+            order = order,
+            ownerId = userId,
+            practice = false,
+            gamebook = false,
+            conceal = none
+          ))
+    else data.pgn.filter(_.value.trim.nonEmpty) match
       case Some(pgn) => fromPgn(study, pgn, data, order, userId)
       case None => fuccess(fromFenOrBlank(study, data, order, userId))
 
@@ -252,8 +282,12 @@ private object ChapterMaker:
       orientation: Orientation = Orientation.Auto,
       mode: ChapterMaker.Mode = ChapterMaker.Mode.Normal,
       initial: Boolean = false,
-      isDefaultName: Boolean = true
+      isDefaultName: Boolean = true,
+      glinski: Option[Boolean] = None
   ) extends ChapterData:
+
+    def isGlinski = ~glinski
+    def hexPosition = fen.fold(HexFen.initial.some)(f => HexFen.read(f.value)).filter(_.ply < Node.MAX_PLIES)
 
     def manyGames: Option[List[Data]] =
       game

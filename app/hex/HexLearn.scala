@@ -1,5 +1,7 @@
 package lila.app.hex
 
+import lila.core.hex.{ Glinski, HexFen }
+
 import play.api.libs.json.{ JsObject, Json }
 
 import lila.core.i18n.{ I18nKey, Translate }

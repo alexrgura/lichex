@@ -61,6 +61,16 @@ $top-height: 3.2rem;
     }
 
     .list-format .button,
+    .new-study {
+      display: flex;
+      align-items: stretch;
+      gap: 0.4em;
+    }
+
+    .new-study .form-control {
+      max-width: 15ch;
+    }
+
     .new-study .button {
       height: $top-height;
       padding: 0 1em;

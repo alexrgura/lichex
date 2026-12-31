@@ -27,7 +27,7 @@ private[study] final class Requester(
   private val onceEvery = scalalib.cache.OnceEvery[StudyChapterId](5.minutes)
 
   def apply(study: Study, chapter: Chapter, userId: UserId, official: Boolean = false): Funit =
-    (chapter.root.mainline.sizeIs > 3).so:
+    (!chapter.setup.isGlinski && chapter.root.mainline.sizeIs > 3).so:
       chapter.serverEval
         .forall: eval =>
           !eval.done && onceEvery(chapter.id)
@@ -45,7 +45,7 @@ private[study] final class Requester(
               variant = chapter.setup.variant,
               moves = chess.format
                 .UciDump(
-                  moves = chapter.root.mainline.map(_.move.san),
+                  moves = chapter.root.mainline.map(_.san),
                   initialFen = chapter.root.fen.some,
                   variant = chapter.setup.variant
                 )
@@ -122,7 +122,7 @@ private[study] final class Merger(
   def divisionOf(chapter: Chapter) =
     divider(
       id = chapter.id.into(GameId),
-      sans = chapter.root.mainline.map(_.move.san).toVector,
+      sans = chapter.root.mainline.map(_.san).toVector,
       variant = chapter.setup.variant,
       initialFen = chapter.root.fen.some
     )

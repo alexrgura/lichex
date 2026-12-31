@@ -127,5 +127,38 @@ class BsonHandlersTest extends munit.FunSuite:
     val merged = serverEval.mergeAnalysis(userRoot, chess.format.UciPath.root, engineLine)
     val sharedInitial = merged.children.first.get
     assert(!sharedInitial.comp)
-    assertEquals(sharedInitial.children.first.map(_.move.san.value), Some("c5"))
+    assertEquals(sharedInitial.children.first.map(_.san.value), Some("c5"))
     assert(sharedInitial.children.first.exists(_.comp))
+
+  test("Gliński positions and annotations round trip through the study tree"):
+    import chess.format.{ Fen, UciPath }
+    import chess.format.pgn.SanStr
+    import lila.core.hex.HexFen
+    import lila.tree.{ Branch, HexMove }
+
+    val start = HexFen.initial
+    def branch(before: HexFen.State, notation: String): (HexFen.State, Branch) =
+      val move = HexFen.readMove(notation).get
+      val after = before.play(move).get
+      after -> Branch(
+        ply = chess.Ply(after.ply),
+        move = HexMove(move, SanStr(HexFen.notation(before, move, after))),
+        fen = Fen.Full(after.fen),
+        crazyData = none
+      )
+
+    val (afterFirst, first) = branch(start, "f5f6")
+    val (_, response) = branch(afterFirst, "b7b6")
+    val (_, alternative) = branch(start, "e4e5")
+    val path = UciPath.root + first.id + response.id
+    val root = Root(chess.Ply(0), Fen.Full(start.fen), crazyData = none)
+      .addChild(first.addChild(response))
+      .addChild(alternative)
+      .toggleGlyphAt(BaseGlyph.MoveAssessment.good, path)
+      .get
+
+    val loaded = treeBson.reads(treeBson.writes(w, root))
+    assertEquals(loaded, root)
+    assertEquals(loaded.nodeAt(path).flatMap(_.hexMove), response.hexMove)
+    assertEquals(loaded.nodeAt(path).flatMap(_.sanOption).map(_.value), Some("b7-b6"))
+    assertEquals(loaded.nodeAt(path).map(_.glyphs), root.nodeAt(path).map(_.glyphs))

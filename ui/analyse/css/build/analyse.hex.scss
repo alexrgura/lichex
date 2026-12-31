@@ -2,6 +2,23 @@
 @import '../../../lib/css/plugin';
 @import '../../../lib/css/chess/promotion';
 
+.hex-study-board {
+  position: relative;
+  aspect-ratio: 1;
+
+  .hex-board {
+    width: 100%;
+    height: 100%;
+  }
+
+  &__status {
+    position: absolute;
+    bottom: 0;
+    inset-inline-start: 0;
+    pointer-events: none;
+  }
+}
+
 .hex-analysis {
   .analyse__board {
     position: relative;
@@ -56,5 +73,66 @@
 
   &__turn {
     @extend %visually-hidden;
+  }
+}
+
+.hex-editor {
+  > .tabs-horiz {
+    margin-bottom: $block-gap;
+  }
+
+  .board-editor {
+    display: grid;
+    grid-template: 'board tools' auto / minmax(0, 1fr) minmax(15rem, 30%);
+    gap: $block-gap;
+    align-items: start;
+    justify-content: center;
+    max-width: 1100px;
+    margin-inline: auto;
+  }
+
+  .hex-study-board {
+    grid-area: board;
+  }
+
+  &__tools {
+    grid-area: tools;
+    display: flex;
+    flex-direction: column;
+    gap: 0.6em;
+
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+    }
+  }
+
+  &__palette {
+    button {
+      padding: 0.25em;
+    }
+
+    [aria-pressed='true'] {
+      background: $c-primary;
+    }
+
+    img {
+      width: 2em;
+      height: 2em;
+    }
+  }
+
+  &__error {
+    color: $c-bad;
+
+    &:empty {
+      display: none;
+    }
+  }
+
+  @media (max-width: 620px) {
+    .board-editor {
+      grid-template: 'board' auto 'tools' auto / 1fr;
+    }
   }
 }

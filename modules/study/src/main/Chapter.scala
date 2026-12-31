@@ -34,7 +34,7 @@ case class Chapter(
 
   def updateDenorm: Chapter =
     val looksLikeGame = tags.names.exists(_.isDefined) || tags.outcome.isDefined
-    val newDenorm = looksLikeGame.option:
+    val newDenorm = (looksLikeGame && !setup.isGlinski).option:
       val node = relay.map(_.path).filterNot(_.isEmpty).flatMap(root.nodeAt) | root.lastMainlineNode
       val clocks = relay.so: r =>
         val path = r.path
@@ -43,8 +43,8 @@ case class Chapter(
         val clockSwap = ByColor(node.clock, parentNode.flatMap(_.clock).orElse(node.clock))
         if node.color.black then clockSwap else clockSwap.swap
       val uci = node.moveOption.map(_.uci)
-      val check = node.moveOption
-        .flatMap(_.san.value.lastOption)
+      val check = node.sanOption
+        .flatMap(_.value.lastOption)
         .collect:
           case '+' => Chapter.Check.Check
           case '#' => Chapter.Check.Mate
@@ -132,9 +132,11 @@ object Chapter:
       gameId: Option[GameId],
       variant: Variant,
       orientation: Color,
-      fromFen: Option[Boolean] = None
+      fromFen: Option[Boolean] = None,
+      glinski: Option[Boolean] = None
   ):
     def isFromFen = ~fromFen
+    def isGlinski = ~glinski
 
   case class Relay(
       path: UciPath,

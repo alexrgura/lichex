@@ -1,4 +1,4 @@
-package lila.app.hex
+package lila.core.hex
 
 import play.api.libs.json.*
 

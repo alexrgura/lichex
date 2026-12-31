@@ -85,10 +85,11 @@ final class PgnDump(
         val opening =
           chess.variant.Variant.list
             .openingSensibleVariants(chapter.setup.variant)
+            .&&(!chapter.setup.isGlinski)
             .so(chess.opening.OpeningDb.searchInFens(chapter.root.mainline.take(40).map(_.fen.opening)))
         val genTags = List(
           Tag(_.Event, s"${study.name}: ${chapter.name}"),
-          Tag(_.Variant, chapter.setup.variant.name.capitalize),
+          Tag(_.Variant, if chapter.setup.isGlinski then "Gliński’s Hexagonal Chess" else chapter.setup.variant.name.capitalize),
           Tag(_.ECO, opening.fold("?")(_.eco)),
           Tag(_.Opening, opening.fold("?")(_.name)),
           Tag(_.Result, "*") // required for SCID to import
@@ -196,7 +197,7 @@ object PgnDump:
       flags: WithFlags
   )(using Exporter) =
     chessPgn.Move(
-      san = node.move.san,
+      san = node.san,
       glyphs = flags.comments.so(node.glyphs.toBase),
       comments = flags.comments.so(commentsWithShapes(node)),
       opening = none,

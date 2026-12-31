@@ -9,6 +9,7 @@ import scalalib.actor.SyncActorMap
 
 import lila.common.Bus
 import lila.common.Json.{ *, given }
+import lila.core.hex.Glinski
 import lila.core.id.RelayRoundId
 import lila.core.socket.{ protocol as P, * }
 import lila.core.study.Visibility
@@ -71,6 +72,12 @@ final private class StudySocket(
             .asOpt[Boolean]
             .foreach: v =>
               applyWho(api.like(studyId, v))
+
+        case "anaMove" if o.obj("d").exists(_.keys.contains("hex")) =>
+          reading[Position.Ref](o): position =>
+            (o \ "d" \ "hex").asOpt[Glinski.Move].foreach: move =>
+              applyWho: who =>
+                api.addNode(AddNode(studyId, position, AnaHexMove.branch(move), MoveOpts.parse(o))(using who))
 
         case "anaMove" =>
           AnaMove
@@ -258,7 +265,14 @@ final private class StudySocket(
 
   private def moveOrDrop(studyId: StudyId, m: AnaAny, opts: MoveOpts)(using Who) =
     m.chapterId.foreach: chapterId =>
-      api.addNode(AddNode(studyId, Position.Ref(chapterId, m.path), m.branch, opts))
+      api.addNode(AddNode(
+        studyId,
+        Position.Ref(chapterId, m.path),
+        (setup, fen) =>
+          if setup.isGlinski then Left(chess.ErrorStr("Expected a Gliński move"))
+          else m.branch(setup.variant, fen),
+        opts
+      ))
 
   private lazy val send = socketKit.send("study-out")
 
@@ -281,12 +295,12 @@ final private class StudySocket(
   def addNode(
       pos: Position.Ref,
       node: Branch,
-      variant: chess.variant.Variant,
+      setup: Chapter.Setup,
       sticky: Boolean,
       relay: Option[Chapter.Relay],
       who: Who
   ) =
-    AnaDests(variant, node.fen, pos.path.toString, pos.chapterId.some)
+    if !setup.isGlinski then AnaDests(setup.variant, node.fen, pos.path.toString, pos.chapterId.some)
     val relayPathDedup = relay
       .map(_.path)
       .map: path =>

@@ -20,7 +20,7 @@ interface MoveTreeNavigation {
   path: () => TreePath;
   jump: (path: TreePath) => void;
   redraw: () => void;
-  contextMenuOnRightClick?: boolean;
+  contextMenuOnRightClick?: boolean | (() => boolean);
   contextMenu?: (event: MouseEvent, path: TreePath) => void;
   keyboard?: boolean;
 }
@@ -45,7 +45,8 @@ export class MoveTreeInteraction {
             navigation.redraw();
             return false;
           };
-          if (site.debug && !navigation.contextMenuOnRightClick) {
+          const rightClick = navigation.contextMenuOnRightClick;
+          if (site.debug && !(typeof rightClick === 'function' ? rightClick() : rightClick)) {
             el.ondblclick = ctxMenuCallback; // dont steal movelist right clicks from dev tools in debug
           } else {
             el.oncontextmenu = ctxMenuCallback; // otherwise, standard prod behavior
@@ -98,6 +99,7 @@ export class TreeView extends MoveTreeInteraction {
       jump: path => ctrl.userJump(path),
       redraw: () => ctrl.redraw(),
       contextMenu: (event, path) => renderContextMenu(event, ctrl, path),
+      contextMenuOnRightClick: () => ctrl.isGlinski,
     });
   }
 

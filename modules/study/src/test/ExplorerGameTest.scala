@@ -41,7 +41,7 @@ class ExplorerGameTest extends LilaTest:
 
   private def assertRebuilt(game: Root)(using munit.Location) =
     val (inserted, _) = mergeOrFail(cursorAtEnd(shuffle), game)
-    assertEquals(inserted.mainline.map(_.move.san), game.mainline.map(_.move.san))
+    assertEquals(inserted.mainline.map(_.san), game.mainline.map(_.san))
     assertEquals(inserted.mainline.map(_.id), game.mainline.map(_.id))
     assertEquals(inserted.mainline.map(_.fen.simple), game.mainline.map(_.fen.simple))
     assertEquals(inserted.mainline.map(_.ply), game.mainline.map(n => Ply(n.ply.value + 4)))
@@ -51,7 +51,7 @@ class ExplorerGameTest extends LilaTest:
     val (inserted, path) = mergeOrFail(cursorAtEnd(shuffle), parse("1. Nc3 d5 2. e4"))
     val played = parse("1. Nf3 Nf6 2. Ng1 Ng8 3. Nc3 d5 4. e4").mainline.drop(4)
     assertEquals(path, UciPath.fromIds(chapter.mainline.map(_.id)))
-    assertEquals(inserted.mainline.map(_.move.san), played.map(_.move.san))
+    assertEquals(inserted.mainline.map(_.san), played.map(_.san))
     assertEquals(inserted.mainline.map(_.ply), played.map(_.ply))
     assertEquals(inserted.fen.value, "rnbqkbnr/pppppppp/8/8/8/2N5/PPPPPPPP/R1BQKBNR b KQkq - 5 3")
     assertEquals(inserted.mainline.map(_.fen), played.map(_.fen))
@@ -60,40 +60,40 @@ class ExplorerGameTest extends LilaTest:
 
   test("insert the game mainline only (avoid inserting the variations)"):
     val (inserted, _) = mergeOrFail(emptyChapter, parse("1. d4 d5 (1... Nf6) 2. c4"))
-    assertEquals(inserted.mainline.map(_.move.san), List(SanStr("d4"), SanStr("d5"), SanStr("c4")))
+    assertEquals(inserted.mainline.map(_.san), List(SanStr("d4"), SanStr("d5"), SanStr("c4")))
     assertEquals(inserted.mainline.map(_.children.toList.size), List(1, 1, 0))
 
   test("insert the whole game when it starts on the starting position"):
     val (inserted, path) = mergeOrFail(emptyChapter, parse("1. e4 e5"))
     assertEquals(path, UciPath.root)
-    assertEquals(inserted.mainline.map(_.move.san), List(SanStr("e4"), SanStr("e5")))
+    assertEquals(inserted.mainline.map(_.san), List(SanStr("e4"), SanStr("e5")))
     assertEquals(inserted.mainline.map(_.ply), List(Ply(1), Ply(2)))
 
   test("prefer the last matching position to the start of the game"):
     val (inserted, path) = mergeOrFail(emptyChapter, parse("1. Nf3 Nf6 2. Ng1 Ng8 3. e4 e5"))
     assertEquals(path, UciPath.root)
-    assertEquals(inserted.mainline.map(_.move.san), List(SanStr("e4"), SanStr("e5")))
+    assertEquals(inserted.mainline.map(_.san), List(SanStr("e4"), SanStr("e5")))
     assertEquals(inserted.mainline.map(_.ply), List(Ply(1), Ply(2)))
 
   test("skip the moves the chapter already has"):
     val chapter = parse("1. d4 d5 2. c4 e6")
     val (inserted, path) = mergeOrFail(cursorAt("1. d4 d5 2. c4 e6", 2), parse("1. d4 d5 2. c4 e6 3. Nc3"))
     assertEquals(path, UciPath.fromIds(chapter.mainline.map(_.id)))
-    assertEquals(inserted.move.san, SanStr("Nc3"))
+    assertEquals(inserted.san, SanStr("Nc3"))
     assertEquals(inserted.ply, Ply(5))
 
   test("follow the moves the chapter has as a variation"):
     val chapter: PgnStr = "1. d4 d5 2. c4 (2. Nf3)"
     val (inserted, path) = mergeOrFail(cursorAtStart(chapter), parse("1. d4 d5 2. Nf3 Nf6"))
     assertEquals(path, UciPath.fromIds(parse("1. d4 d5 2. Nf3").mainline.map(_.id)))
-    assertEquals(inserted.move.san, SanStr("Nf6"))
+    assertEquals(inserted.san, SanStr("Nf6"))
     assertEquals(inserted.ply, Ply(4))
 
   test("renumber and skip known moves at the same time"):
     val chapter: PgnStr = "1. Nf3 Nf6 2. Ng1 Ng8 3. Nc3"
     val (inserted, path) = mergeOrFail(cursorAt(chapter, 4), parse("1. Nc3 d5 2. e4"))
     assertEquals(path, UciPath.fromIds(parse(chapter).mainline.map(_.id)))
-    assertEquals(inserted.mainline.map(_.move.san), List(SanStr("d5"), SanStr("e4")))
+    assertEquals(inserted.mainline.map(_.san), List(SanStr("d5"), SanStr("e4")))
     assertEquals(inserted.mainline.map(_.ply), List(Ply(6), Ply(7)))
     assertEquals(inserted.fen.value, "rnbqkbnr/ppp1pppp/8/3p4/8/2N5/PPPPPPPP/R1BQKBNR w KQkq - 0 4")
 
@@ -113,7 +113,7 @@ class ExplorerGameTest extends LilaTest:
 
 1... Nf6 2. Nf3 Ng8 3. Ng1"""
     val (inserted, _) = mergeOrFail(cursorAtEnd(chapter), parse("1. e4 e5 2. Nf3"))
-    assertEquals(inserted.mainline.map(_.move.san), List(SanStr("e5"), SanStr("Nf3")))
+    assertEquals(inserted.mainline.map(_.san), List(SanStr("e5"), SanStr("Nf3")))
     assertEquals(inserted.mainline.map(_.ply), List(Ply(6), Ply(7)))
     assertEquals(inserted.fen.value, "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 4")
 
@@ -129,7 +129,7 @@ class ExplorerGameTest extends LilaTest:
 
 1. e4 d5 2. exd5 Qxd5 3. P@e4 Qd8""")
     val (inserted, _) = mergeOrFail(cursorAtEnd(chapter), game, Crazyhouse)
-    assertEquals(inserted.mainline.map(_.move.san), game.mainline.map(_.move.san))
+    assertEquals(inserted.mainline.map(_.san), game.mainline.map(_.san))
     assertEquals(inserted.mainline.map(_.ply), (5 to 10).toList.map(Ply(_)))
     assertEquals(inserted.mainline.map(_.crazyData), game.mainline.map(_.crazyData))
 
@@ -144,4 +144,4 @@ class ExplorerGameTest extends LilaTest:
   test("keep the moves a game from another variant was played with".fail):
     val game = parse("1. e4 e5 2. Nf3 Nc6 3. Nxe5 Nxe5")
     val (inserted, _) = mergeOrFail(Root.default(Atomic) -> UciPath.root, game, Atomic)
-    assertEquals(inserted.mainline.map(_.move.san), game.mainline.map(_.move.san))
+    assertEquals(inserted.mainline.map(_.san), game.mainline.map(_.san))

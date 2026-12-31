@@ -40,6 +40,7 @@ export interface OpeningPuzzle {
 
 // similar, but not identical, to game/GameData
 export interface AnalyseData {
+  glinski?: boolean;
   game: Game;
   player: Player;
   opponent: Player;
