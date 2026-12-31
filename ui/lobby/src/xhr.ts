@@ -11,12 +11,19 @@ import {
   type Seek,
 } from './interfaces';
 
-export const seeks: () => Promise<Seek[]> = debounce(() => xhrJson('/lobby/seeks'), 3000, { leading: true });
+export const seeks: () => Promise<Seek[]> = debounce(
+  () => xhrJson('/lobby/seeks', { cache: 'no-store' }),
+  3000,
+  { leading: true },
+);
 
 type NowPlayingRes = {
   nowPlaying: NowPlaying[];
   nbMyTurn: number;
 };
+
+export const glinskiCorrespondence = () =>
+  xhrJson<{ url: string; opponent: string | null }[]>('/hex/correspondence');
 
 export const nowPlaying = () => xhrJson<NowPlayingRes>('/account/now-playing');
 

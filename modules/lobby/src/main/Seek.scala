@@ -20,9 +20,12 @@ case class Seek(
     rated: Rated,
     user: LobbyUser,
     ratingRange: RatingRange,
-    createdAt: Instant
+    createdAt: Instant,
+    glinski: Option[Boolean] = None
 ):
   inline def id = _id
+
+  def isGlinski = glinski.contains(true)
 
   val realVariant = Variant.orDefault(variant)
 
@@ -34,11 +37,11 @@ case class Seek(
   private def ratingRangeCompatibleWith(s: Seek) =
     realRatingRange.forall(_.contains(s.rating))
 
-  private def compatibilityProperties = (variant, rated, daysPerTurn)
+  private def compatibilityProperties = (variant, rated, daysPerTurn, isGlinski)
 
   lazy val realRatingRange: Option[RatingRange] = ratingRange.ifNotDefault
 
-  lazy val perfType = PerfType(realVariant, Speed.Correspondence)
+  lazy val perfType = if isGlinski then PerfType.Glinski else PerfType(realVariant, Speed.Correspondence)
 
   def perf = user.perfAt(perfType)
   def rating = perf.rating
@@ -49,7 +52,7 @@ case class Seek(
         "id" -> _id,
         "username" -> user.username,
         "rating" -> rating,
-        "variant" -> Json.obj("key" -> realVariant.key),
+        "variant" -> Json.obj("key" -> (if isGlinski then "glinski" else realVariant.key.value)),
         "perf" -> Json.obj("key" -> perfType.key),
         "mode" -> rated.id // must keep BC
       )
@@ -87,7 +90,8 @@ object Seek:
     rated = seek.rated,
     user = seek.user,
     ratingRange = seek.ratingRange,
-    createdAt = nowInstant
+    createdAt = nowInstant,
+    glinski = seek.glinski
   )
 
   import reactivemongo.api.bson.*

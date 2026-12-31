@@ -17,6 +17,7 @@ private case class JoinGlinskiHook(
     creatorColor: Color
 )
 private case class JoinHook(sri: Sri, hook: Hook, game: Game, creatorColor: Color)
+private case class JoinGlinskiSeek(userId: UserId, seek: Seek, id: String)
 private case class JoinSeek(userId: UserId, seek: Seek, game: Game, creatorColor: Color)
 private case class HookSub(member: LobbySocket.Member, value: Boolean)
 private case class AllHooksFor(member: LobbySocket.Member, hooks: Seq[Hook])

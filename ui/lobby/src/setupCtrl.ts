@@ -85,7 +85,9 @@ export default class SetupController {
       variant !== 'glinski'
         ? storedTimeMode
         : this.gameType === 'hook'
-          ? 'realTime'
+          ? storedTimeMode === 'unlimited'
+            ? 'realTime'
+            : storedTimeMode
           : storedTimeMode === 'correspondence'
             ? 'unlimited'
             : storedTimeMode;
@@ -253,8 +255,10 @@ export default class SetupController {
   selectVariant = (variant: SetupVariant): void => {
     if (variant === 'glinski') {
       if (!this.hexAllowed()) return;
-      if (this.gameType === 'hook') this.timeControl.mode('realTime');
-      else if (this.timeControl.mode() === 'correspondence') this.timeControl.mode('unlimited');
+      if (this.gameType === 'hook' && this.timeControl.mode() === 'unlimited')
+        this.timeControl.mode('realTime');
+      else if (this.gameType !== 'hook' && this.timeControl.mode() === 'correspondence')
+        this.timeControl.mode('unlimited');
     }
     this.variant(variant);
   };
@@ -264,7 +268,9 @@ export default class SetupController {
     return this.variant() === 'glinski'
       ? new TimeControl(
           tc.mode,
-          this.gameType === 'hook' ? ['realTime'] : ['unlimited', 'realTime'],
+          this.gameType === 'hook'
+            ? tc.modes.filter(mode => mode !== 'unlimited')
+            : ['unlimited', 'realTime'],
           tc.timeV,
           tc.incrementV,
           tc.daysV,
@@ -280,7 +286,9 @@ export default class SetupController {
     this.timeControl.mode() === 'unlimited' ||
     (this.variant() === 'fromPosition' && this.fen() !== INITIAL_FEN) ||
     // variants with very low time cannot be rated
-    (this.variant() !== 'standard' && this.timeControl.notForRatedVariant());
+    (this.variant() !== 'standard' &&
+      !(this.variant() === 'glinski' && this.timeControl.mode() === 'correspondence') &&
+      this.timeControl.notForRatedVariant());
 
   selectedPerf = (): Perf => getPerf(this.variant(), this.timeControl);
 
@@ -403,7 +411,8 @@ export default class SetupController {
       this.loading = false;
       this.dialog?.close();
       if (this.gameType === 'hook') {
-        this.root.onHookCreate(await response.json());
+        if (this.timeControl.isRealTime()) this.root.onHookCreate(await response.json());
+        else void this.root.fetchSeeks();
       }
     }
   };

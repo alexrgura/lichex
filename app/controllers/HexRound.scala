@@ -61,6 +61,7 @@ final class HexRound(env: Env) extends LilaController(env):
 
   val router: Router = Router.from:
     case Route("GET", "/hex") => index
+    case Route("GET", "/hex/correspondence") => correspondence
     case Route("GET", "/hex/rating") => rating
     case Route("GET", "/hex/analysis") => freeAnalysis
     case Route("POST", "/hex/analysis") => analysePosition
@@ -84,13 +85,27 @@ final class HexRound(env: Env) extends LilaController(env):
   private def index = Open:
     Ok.page(views.hexRound.page(None))
 
+  private def correspondence = Auth { _ ?=> me ?=>
+    env.hexGames.currentlyPlaying(me.userId, correspondenceOnly = true).map: games =>
+      noStore(Ok(Json.toJson(games.map(game =>
+        Json.obj("url" -> s"/hex/game/${game.id}", "opponent" ->
+          game.accounts(!game.color).map(env.user.lightUserApi.syncFallback(_).name.value))
+      ))))
+  }
+
   private def game(id: String) = Open:
     games.find(bid(id)).one[Bdoc].flatMap:
       case Some(doc) =>
         if joined(doc) then
           blockedSpectator(doc).flatMap:
             if _ then fuccess(NotFound)
-            else Ok.page(views.hexRound.page(Some(id), getBool("flip"), getBool("watch"))).map(noStore)
+            else
+              val watch = getBool("watch")
+              val correspondenceSeat = Option.when(!watch && correspondenceDays(doc).isDefined) {
+                List("white", "black").find(color => accountFor(doc, color).exists(ctx.userId.contains))
+                  .flatMap(doc.getAsOpt[String](_))
+              }.flatten
+              Ok.page(views.hexRound.page(Some(id), getBool("flip"), watch, correspondenceSeat)).map(noStore)
         else if getBool("watch") || lobbyHost(doc).isDefined then fuccess(NotFound)
         else
           val clock = readClock(doc).map(c => s"${BigDecimal(c.initial / 60_000d).bigDecimal.stripTrailingZeros.toPlainString}+${c.increment / 1000}")
@@ -351,8 +366,13 @@ final class HexRound(env: Env) extends LilaController(env):
       case "checkmate" | "timeout" | "stalemate" => Some(Glinski.opposite(position.turn))
       case _ => doc.getAsOpt[String]("winner")
 
+  private def correspondenceDays(doc: Bdoc) = doc.getAsOpt[Int]("daysPerTurn")
+
+  private def correspondenceDeadline(doc: Bdoc, now: Long) =
+    correspondenceDays(doc).map(days => now + days.days.toMillis)
+
   private def openingDeadline(doc: Bdoc): Option[Long] =
-    if playedPlies(doc) < 2 && ratedPlayers(doc).isDefined && doc.getAsOpt[String]("ended").isEmpty then
+    if correspondenceDays(doc).isEmpty && playedPlies(doc) < 2 && ratedPlayers(doc).isDefined && doc.getAsOpt[String]("ended").isEmpty then
       doc.getAsOpt[Long]("ratingDue")
     else None
 
@@ -519,7 +539,12 @@ final class HexRound(env: Env) extends LilaController(env):
           "position" -> Json.stringify(Json.toJson(next)),
           "revision" -> (revision + 1)
         ) ++ terminal
-        val update = clock.fold(patch) { current =>
+        val correspondencePatch =
+          if correspondenceDays(doc).isDefined then
+            patch ++ bdoc("ratingDue" ->
+              (if ended then rated.option(now) else if playedPlies(doc) >= 1 then correspondenceDeadline(doc, now) else None))
+          else patch
+        val update = clock.fold(correspondencePatch) { current =>
           val nextClock = playedPlies(doc) match
             case 0 => current
             case 1 => current.copy(started = Some(now))
@@ -675,7 +700,10 @@ final class HexRound(env: Env) extends LilaController(env):
               "position" -> Json.stringify(Json.toJson(rewound)),
               "moves" -> kept
             )
-            val patch = clock.fold(positionPatch) { c =>
+            val correspondencePatch =
+              if kept.size >= 2 then positionPatch ++ bdoc("ratingDue" -> correspondenceDeadline(doc, now))
+              else positionPatch
+            val patch = clock.fold(correspondencePatch) { c =>
               val restored =
                 if kept.size < 2 then c.reset
                 else
@@ -744,14 +772,18 @@ final class HexRound(env: Env) extends LilaController(env):
                   newGame(nextId, white, black, Glinski.opposite(guestColor(doc)), joined = true, nextClock, zeroLevel(doc))
                 val participants = accounts(doc)
                 val next = lobbyHost(doc).fold(round)(host =>
-                  round ++ bdoc("lobbyHost" -> host, "lobbyGuestName" -> doc.getAsOpt[String]("lobbyGuestName"))
+                  round ++ bdoc(
+                    "lobbyHost" -> host,
+                    "lobbyGuestName" -> doc.getAsOpt[String]("lobbyGuestName"),
+                    "daysPerTurn" -> correspondenceDays(doc)
+                  )
                 )
                 val rematchPlayers = chess.ByColor(participants.black, participants.white)
                 val rematchAccounts = accountFields(rematchPlayers)
                 val link = bdoc("id" -> nextId, "white" -> white, "black" -> black)
                 // Publish the rematch only after the new round exists. A competing request may win the revision.
                 val rating = ratedPlayers(doc).fold(env.hexGames.ratingSnapshotFields(rematchPlayers)) { players =>
-                  settleGame(doc).flatMap(_ => env.hexGames.ratedFields(chess.ByColor(players.black, players.white)))
+                  settleGame(doc).flatMap(_ => env.hexGames.ratedFields(chess.ByColor(players.black, players.white), opening = correspondenceDays(doc).isEmpty))
                 }
                 rating.flatMap(fields => games.insert.one(next ++ rematchAccounts ++ fields)).flatMap: _ =>
                   games.update.one(
@@ -812,7 +844,9 @@ final class HexRound(env: Env) extends LilaController(env):
     else if openingDeadline(doc).exists(_ <= now) then "aborted"
     else doc.getAsOpt[String]("ended").getOrElse {
       val status = boardResult(position, Glinski.destinations(position))
-      if status == "playing" && clock.exists(_.remaining(position.turn, position.turn, now) == 0)
+      val flagged = clock.exists(_.remaining(position.turn, position.turn, now) == 0) ||
+        (correspondenceDays(doc).isDefined && doc.getAsOpt[Long]("ratingDue").exists(_ <= now))
+      if status == "playing" && flagged
       then "timeout"
       else status
     }
@@ -923,6 +957,10 @@ final class HexRound(env: Env) extends LilaController(env):
       "rematchOffer" -> color.flatMap(_ => doc.getAsOpt[String]("rematchOffer")),
       "rematch" -> rematch,
       "clock" -> timing,
+      "correspondence" -> correspondenceDays(doc).map(days => Json.obj(
+        "days" -> days,
+        "remaining" -> Option.when(active)(doc.getAsOpt[Long]("ratingDue").map(at => math.max(0L, at - now))).flatten
+      )),
       "moves" -> moveRecords(doc),
       "chat" -> JsArray(if chatAllowed && color.isDefined then records("chat") else Nil),
       "destinations" -> moves

@@ -34,7 +34,7 @@ export interface Seek {
     key: Exclude<Perf, 'fromPosition'>;
   };
   provisional?: boolean;
-  variant?: { key: VariantKey };
+  variant?: { key: SetupVariant };
   action: 'joinSeek' | 'cancelSeek';
 }
 

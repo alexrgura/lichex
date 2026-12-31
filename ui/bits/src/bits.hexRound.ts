@@ -65,6 +65,7 @@ interface GameState {
   rematchOffer: Color | null;
   rematch: { id: string; seat: string } | null;
   clock: ClockState | null;
+  correspondence?: { days: number; remaining: number | null };
   moves: RecordedMove[];
   chat: ChatLine[];
   destinations: Record<CellKey, CellKey[]>;
@@ -219,7 +220,7 @@ const computerName = (level: number) => i18n.site.aiNameLevelAiLevel('HexChess Z
 
 function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
   const endpoint = `/hex/games/${id}`;
-  const token = root.dataset.watch ? undefined : readSeat(id);
+  const token = root.dataset.watch ? undefined : (root.dataset.seat ?? readSeat(id));
 
   let orientation: Color = root.dataset.flip ? 'black' : 'white';
   let state: GameState | undefined;
@@ -519,6 +520,36 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
   }
 
   function updateClocks(next: GameState): void {
+    if (next.correspondence) {
+      const { days } = next.correspondence;
+      document.querySelector<HTMLElement>('#hex-time-label')!.textContent =
+        `${i18n.site.daysPerTurn}: ${days}`;
+      if (!redrawClocks.length)
+        redrawClocks = (['top', 'bottom'] as const).map(position => {
+          const container = root.querySelector<HTMLElement>(`#hex-clock-${position}`)!;
+          container.hidden = false;
+          return mountApp({
+            el: container.firstElementChild!,
+            makeCtrl: redraw => redraw,
+            view: () => {
+              const turn = state!.position.turn;
+              const activeSide = turn === orientation ? 'bottom' : 'top';
+              const time = state!.correspondence?.remaining;
+              const hours = time == null ? 0 : Math.ceil(time / 3_600_000);
+              const text =
+                hours >= 24
+                  ? i18n.site.nbDays(Math.floor(hours / 24)) + ' ' + i18n.site.nbHours(hours % 24)
+                  : i18n.site.nbHours(hours);
+              return hl(
+                `div.rclock.rclock-correspondence.rclock-${position}`,
+                activeSide === position && time != null ? hl('div.time', text) : undefined,
+              );
+            },
+          });
+        });
+      redrawClocks.forEach(redraw => redraw());
+      return;
+    }
     if (!next.clock) return;
     const { initial, white, black, increment, running } = next.clock;
     const label = document.querySelector<HTMLElement>('#hex-time-label')!;

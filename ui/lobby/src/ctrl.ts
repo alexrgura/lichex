@@ -32,6 +32,7 @@ import * as xhr from './xhr';
 export default class LobbyController {
   data: LobbyData;
   playban: any;
+  glinskiCorrespondence: Awaited<ReturnType<typeof xhr.glinskiCorrespondence>> = [];
   me?: LobbyMe;
   socket: LobbySocket;
   stores: Stores;
@@ -238,7 +239,14 @@ export default class LobbyController {
   };
 
   fetchSeeks = async () => {
-    this.data.seeks = await xhr.seeks();
+    const [seeks, games] = await Promise.all([
+      xhr.seeks(),
+      this.me && this.opts.hexEnabled
+        ? xhr.glinskiCorrespondence().catch(() => this.glinskiCorrespondence)
+        : [],
+    ]);
+    this.data.seeks = seeks;
+    this.glinskiCorrespondence = games;
     seekRepo.initAll(this);
     this.redraw();
   };

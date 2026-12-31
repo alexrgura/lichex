@@ -9,8 +9,12 @@ object hexRound:
 
   private val channel = lila.tv.Tv.Channel.Glinski
 
-  def page(gameId: Option[String], flip: Boolean = false, watch: Boolean = false)(using Context) =
-    roundPage(gameId, None, flip, watch)
+  def page(
+      gameId: Option[String],
+      flip: Boolean = false,
+      watch: Boolean = false,
+      correspondenceSeat: Option[String] = None
+  )(using Context) = roundPage(gameId, None, flip, watch, correspondenceSeat)
 
   def tv(gameId: Option[String], champions: lila.tv.Tv.Champions, flip: Boolean)(using Context) =
     roundPage(gameId, Some(champions), flip, watch = true)
@@ -19,7 +23,8 @@ object hexRound:
       gameId: Option[String],
       champions: Option[lila.tv.Tv.Champions],
       flip: Boolean,
-      watch: Boolean
+      watch: Boolean,
+      correspondenceSeat: Option[String] = None
   )(using ctx: Context) =
     val onTv = champions.isDefined
     val variant = PerfType.Glinski.trans
@@ -38,6 +43,7 @@ object hexRound:
           attr("data-game") := gameId.getOrElse(""),
           attr("data-tv") := onTv.option("true"),
           attr("data-watch") := watch.option("true"),
+          attr("data-seat") := correspondenceSeat,
           attr("data-flip") := flip.option("true"),
           attr("data-clock-tenths") := ctx.pref.clockTenths,
           attr("data-clock-bar") := ctx.pref.clockBar.toString,

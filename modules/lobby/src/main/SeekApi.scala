@@ -7,6 +7,7 @@ final class SeekApi(
     userApi: lila.core.user.UserApi,
     config: SeekApi.Config,
     biter: Biter,
+    glinskiGame: GlinskiLobbyGame,
     relationApi: lila.core.relation.RelationApi,
     cacheApi: lila.memo.CacheApi
 )(using Executor):
@@ -39,7 +40,8 @@ final class SeekApi(
       case u: UserWithPerfs => fuccess(u)
       case u: User => userApi.withPerfs(u)
     blocking <- relationApi.fetchBlocking(user.id)
-    seeks <- forUser(LobbyUser.make(user, lila.core.pool.Blocking(blocking)))
+    perf <- glinskiGame.perf(user.id)
+    seeks <- forUser(LobbyUser.make(user, lila.core.pool.Blocking(blocking)).withGlinskiPerf(perf))
   yield seeks
 
   def forUser(user: LobbyUser): Fu[List[Seek]] =
@@ -54,11 +56,18 @@ final class SeekApi(
       .foldLeft(List.empty[Seek] -> Set.empty[String]):
         case ((res, h), seek) if seek.user.id == user.id => (seek :: res, h)
         case ((res, h), seek) =>
-          val seekH = List(seek.variant, seek.daysPerTurn, seek.rated.name, seek.user.id).mkString(",")
+          val seekH = List(seek.variant, seek.isGlinski, seek.daysPerTurn, seek.rated.name, seek.user.id).mkString(",")
           if h contains seekH then (res, h)
           else (seek :: res, h + seekH)
       ._1
       .reverse
+
+  def claimGlinski(seek: Seek): Fu[Option[Seek]] =
+    coll.delete.one(bid(seek.id)).map: result =>
+      if result.n == 1 then
+        cacheClear()
+        Some(seek)
+      else None
 
   def find(id: String): Fu[Option[Seek]] =
     coll.find(bid(id)).one[Seek]

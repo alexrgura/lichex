@@ -53,6 +53,13 @@ final private[setup] class Processor(
             else hook
           Bus.pub(SetupBus.AddHook(configured))
           Created(configured.id)
+      case Right(Some(seek)) if glinski && seek.daysPerTurn.isDefined &&
+          (config.rated.no || !seek.user.marks.lame) =>
+        createSeekIfAllowed(seek.copy(
+          variant = chess.variant.Standard.id,
+          glinski = Some(true),
+          user = glinskiPerf.fold(seek.user)(seek.user.withGlinskiPerf)
+        ), seek.user.id)
       case Right(_) if glinski => fuccess(Refused)
       case Right(Some(seek)) => me.fold(fuccess(Refused))(u => createSeekIfAllowed(seek, u.id))
       case _ => fuccess(Refused)

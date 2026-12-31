@@ -1,20 +1,22 @@
 import { perfName } from 'lib/game/perf';
 import perfIcons from 'lib/game/perfIcons';
-import { bind, confirm, tr, td, span, div, button, table, thead, tbody, th, icon } from 'lib/view';
+import { a, bind, confirm, tr, td, span, div, button, table, thead, tbody, th, icon } from 'lib/view';
 import { profileUrl } from 'lib/view/userLink';
 
 import type LobbyController from '@/ctrl';
 import type { Seek } from '@/interfaces';
+import { glinskiName } from '@/variant';
 
 function renderSeek(ctrl: LobbyController, seek: Seek) {
   const isJoinAction = seek.action === 'joinSeek';
+  const variant = seek.variant?.key === 'glinski' ? glinskiName : perfName(seek.perf.key);
   return tr(
     `.seek.${isJoinAction ? 'join' : 'cancel'}`,
     {
       key: seek.id,
       role: 'button',
       tabindex: 0,
-      title: isJoinAction ? `${i18n.site.joinTheGame} - ${perfName(seek.perf.key)}` : i18n.site.cancel,
+      title: isJoinAction ? `${i18n.site.joinTheGame} - ${variant}` : i18n.site.cancel,
       'data-id': seek.id,
     },
     [
@@ -23,7 +25,10 @@ function renderSeek(ctrl: LobbyController, seek: Seek) {
       ),
       td(seek.rating && ctrl.opts.showRatings ? seek.rating + (seek.provisional ? '?' : '') : ''),
       td(seek.days ? i18n.site.nbDays(seek.days) : '∞'),
-      td([icon(perfIcons[seek.perf.key])('.varicon'), seek.mode === 1 ? i18n.site.rated : i18n.site.casual]),
+      td([
+        icon(perfIcons[seek.perf.key])('.varicon', { title: variant }),
+        seek.mode === 1 ? i18n.site.rated : i18n.site.casual,
+      ]),
     ],
   );
 }
@@ -37,7 +42,7 @@ function createSeek(ctrl: LobbyController) {
       {
         hook: bind(
           'click',
-          () => ctrl.setupCtrl.openModal('hook', { variant: 'standard', timeMode: 'correspondence' }),
+          () => ctrl.setupCtrl.openModal('hook', { timeMode: 'correspondence' }),
           ctrl.redraw,
         ),
       },
@@ -77,5 +82,13 @@ export default function (ctrl: LobbyController) {
       ),
     ]),
     createSeek(ctrl),
+    ctrl.glinskiCorrespondence.length
+      ? div('.create', [
+          div(i18n.site.playingRightNow),
+          ...ctrl.glinskiCorrespondence.map(game =>
+            div(a(game.url)('.text', { 'data-icon': perfIcons.glinski }, game.opponent ?? glinskiName)),
+          ),
+        ])
+      : undefined,
   ];
 }

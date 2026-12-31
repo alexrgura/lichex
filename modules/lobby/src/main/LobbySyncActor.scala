@@ -53,8 +53,7 @@ final private class LobbySyncActor(
         case None => this ! SaveSeek(msg)
 
     case SaveSeek(msg) =>
-      seekApi.insert(msg.seek)
-      socket ! msg
+      seekApi.insert(msg.seek).foreach(_ => socket ! msg)
 
     case CancelHook(sri) =>
       hookRepo.bySri(sri).foreach(remove)
@@ -76,7 +75,16 @@ final private class LobbySyncActor(
               .find(seekId)
               .foreach:
                 _.foreach: seek =>
-                  biter(seek, user).foreach(this.!)
+                  if seek.isGlinski then
+                    if biter.canJoin(seek, user) then
+                      seekApi.claimGlinski(seek).foreach:
+                        _.foreach: claimed =>
+                          biter.joinGlinski(claimed, user).transformWith:
+                            case scala.util.Success(joined) => fuccess(this ! joined)
+                            case scala.util.Failure(error) =>
+                              logger.warn(s"Could not start Gliński correspondence seek ${claimed.id}", error)
+                              seekApi.insert(claimed).map(_ => socket ! SetupBus.AddSeek(claimed))
+                  else biter(seek, user).foreach(this.!)
         }
 
     case msg @ JoinHook(_, hook, game, _) =>
@@ -87,6 +95,11 @@ final private class LobbySyncActor(
     case msg: JoinGlinskiHook =>
       socket ! msg
       remove(msg.hook)
+
+    case msg: JoinGlinskiSeek =>
+      seekApi.archive(msg.seek, GameId(msg.id))
+      socket ! msg
+      socket ! RemoveSeek(msg.seek.id)
 
     case msg @ JoinSeek(_, seek, game, _) =>
       onStart.exec(game.id)

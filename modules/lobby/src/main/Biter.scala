@@ -29,6 +29,15 @@ final private class Biter(
     then join(seek, user)
     else fufail(s"$user cannot join seek $seek")
 
+  def joinGlinski(seek: Seek, user: LobbyUser): Fu[JoinGlinskiSeek] =
+    for
+      days <- fuccess(seek.daysPerTurn).orFail("Missing correspondence time control")
+      color <- assignCreatorColor(Some(seek.user.id), Some(user.id), TriColor.Random)
+      owner = Some(GlinskiPlayer(seek.user.id, seek.user.username))
+      opponent = Some(GlinskiPlayer(user.id, user.username))
+      id <- glinskiGame.startCorrespondence(days, color.fold(ByColor(owner, opponent), ByColor(opponent, owner)), color, seek.rated)
+    yield JoinGlinskiSeek(user.id, seek, id)
+
   private def join(hook: Hook, sri: Sri, lobbyUserOption: Option[LobbyUser]): Fu[JoinHook] =
     for
       users <- userApi.gamePlayersAny(ByColor(lobbyUserOption.map(_.id), hook.userId), hook.perfType)

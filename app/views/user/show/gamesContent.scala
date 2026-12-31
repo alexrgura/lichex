@@ -107,7 +107,9 @@ object gamesContent:
         div(cls := "header", dataIcon := lila.rating.PerfType.Glinski.icon)(
           div(cls := "header__text")(
             strong(
-              game.clock.fold[Frag](span(title := trans.site.unlimited.txt())("∞"))(frag(_)),
+              game.daysPerTurn.fold(
+                game.clock.fold[Frag](span(title := trans.site.unlimited.txt())("∞"))(frag(_))
+              )(days => trans.site.nbDays.plural(days, days)),
               widgets.separator,
               lila.rating.PerfType.Glinski.trans,
               widgets.separator,

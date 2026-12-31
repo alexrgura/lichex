@@ -33,12 +33,32 @@ final class HexGames(
       creator: Color,
       rated: Rated
   ): Fu[ByColor[String]] =
+    val timing = Clock.initial(clock.limitSeconds.value * 1000L, clock.incrementSeconds.value * 1000L)
+    startLobby(timing, None, players, creator, rated).map { (id, seats) =>
+      seats.map(seat => s"/hex/game/$id#join=$seat")
+    }
+
+  def startCorrespondence(
+      days: scalalib.model.Days,
+      players: ByColor[Option[GlinskiPlayer]],
+      creator: Color,
+      rated: Rated
+  ): Fu[String] =
+    startLobby(None, Some(days.value), players, creator, rated).map(_._1)
+
+  private def startLobby(
+      timing: Option[Clock],
+      days: Option[Int],
+      players: ByColor[Option[GlinskiPlayer]],
+      creator: Color,
+      rated: Rated
+  ): Fu[(String, ByColor[String])] =
     val id = key()
     val seats = ByColor(key(), key())
     val guest = if creator == Color.White then "black" else "white"
-    val timing = Clock.initial(clock.limitSeconds.value * 1000L, clock.incrementSeconds.value * 1000L)
     val doc = newGame(id, seats.white, seats.black, guest, joined = true, timing, None) ++
       bdoc(
+        "daysPerTurn" -> days,
         "lobbyHost" -> bdoc("name" -> players(creator).map(_.name.value)),
         "lobbyGuestName" -> players(!creator).map(_.name.value)
       )
@@ -46,10 +66,10 @@ final class HexGames(
     val rating = if rated.no then ratingSnapshotFields(players.map(_.map(_.id)))
       else
         (players.white, players.black) match
-          case (Some(white), Some(black)) if white.id != black.id => ratedFields(ByColor(white.id, black.id))
+          case (Some(white), Some(black)) if white.id != black.id => ratedFields(ByColor(white.id, black.id), opening = days.isEmpty)
           case _ => Future.failed(IllegalArgumentException("A rated Gliński game needs two distinct accounts"))
     rating.flatMap(fields => collection.insert.one(doc ++ accounts ++ fields))
-      .map(_ => seats.map(seat => s"/hex/game/$id#join=$seat"))
+      .map(_ => (id, seats))
 
   def startQuickPairing(clock: chess.Clock.Config, players: ByColor[UserId]): Fu[Option[ByColor[String]]] =
     enabled.so:
@@ -95,11 +115,11 @@ final class HexGames(
       )
     )
 
-  def ratedFields(players: ByColor[UserId]): Fu[Bdoc] =
+  def ratedFields(players: ByColor[UserId], opening: Boolean = true): Fu[Bdoc] =
     playerPerfs(players).map: ratings =>
       bdoc(
         "ratedPlayers" -> bdoc("white" -> players.white, "black" -> players.black),
-        "ratingDue" -> (System.currentTimeMillis() + firstMoveMillis),
+        "ratingDue" -> Option.when(opening)(nowMillis + firstMoveMillis),
         "tvRating" -> ((ratings.white.intRating.value + ratings.black.intRating.value) / 2)
       ) ++ snapshotFields(ratings.map(some))
 
@@ -128,7 +148,7 @@ final class HexGames(
         }
       }).void
 
-  def currentlyPlaying(user: UserId): Fu[List[LiveGame]] =
+  def currentlyPlaying(user: UserId, correspondenceOnly: Boolean = false): Fu[List[LiveGame]] =
     enabled.so:
       val now = nowMillis
       collection
@@ -139,7 +159,7 @@ final class HexGames(
             "lobbyHost" -> bdoc("$exists" -> true),
             "ended" -> bdoc("$exists" -> false),
             "$or" -> List(bdoc("ratingDue" -> bdoc("$exists" -> false)), bdoc("ratingDue" -> bdoc("$gt" -> now)))
-          ),
+          ) ++ (if correspondenceOnly then bdoc("daysPerTurn" -> bdoc("$exists" -> true)) else bdoc()),
           bdoc("accounts" -> true).some
         )
         .sort(bdoc("createdAt" -> -1))
