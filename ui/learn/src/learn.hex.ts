@@ -1,4 +1,4 @@
-import { mountHexBoard, type CellKey, type Move, type Role } from 'lib/hexBoard/board';
+import { mountHexBoard, type CellKey, type CoordinateGuide, type Move, type Role } from 'lib/hexBoard/board';
 import { boardCoordinates, boardPosition, hexPieceUrl, type RoundPosition } from 'lib/hexBoard/game';
 
 import type { LearnProgress } from './learn';
@@ -29,10 +29,11 @@ interface LessonOptions {
   key: string;
   level: number;
   progress?: LearnProgress;
+  coordinateGuides?: CoordinateGuide[];
   exercise: { steps: Step[] };
 }
 
-export function initModule({ exercise, key, level, progress }: LessonOptions): void {
+export function initModule({ exercise, key, level, progress, coordinateGuides }: LessonOptions): void {
   const host = document.querySelector<HTMLElement>('#hex-learn-board')!;
   const goal = document.querySelector<HTMLElement>('#hex-learn-goal')!;
   const status = document.querySelector<HTMLElement>('#hex-learn-status')!;
@@ -62,9 +63,23 @@ export function initModule({ exercise, key, level, progress }: LessonOptions): v
     };
   };
 
+  if (coordinateGuides) {
+    mountHexBoard(
+      document.querySelector<HTMLElement>('#hex-coordinate-diagram')!,
+      { pieces: new Map(), destinations: new Map() },
+      {
+        orientation: 'white',
+        coordinates: 'diagram',
+        guides: coordinateGuides,
+        pieceUrl: hexPieceUrl,
+        onMove: () => {},
+      },
+    );
+  }
+
   const board = mountHexBoard(host, display(), {
     orientation: 'white',
-    coordinates: boardCoordinates(),
+    coordinates: coordinateGuides ? 'outside' : boardCoordinates(),
     pieceUrl: hexPieceUrl,
     onMove,
     onSelect:

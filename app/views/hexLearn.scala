@@ -11,6 +11,7 @@ object hexLearn:
       Context
   ) =
     val trl = trans.learn
+    val coordinates = lesson.slug == "coordinates"
     def lessonIcon(l: HexLearn.Lesson) =
       val path = l.illustration.fold {
         val letter = if l.slug == "knight" then 'N' else l.slug.head.toUpper
@@ -37,11 +38,17 @@ object hexLearn:
       .js(
         PageModule(
           "learn.hex",
-          Json.obj("exercise" -> exercise.json, "key" -> lesson.key, "level" -> level, "progress" -> progress)
+          Json.obj(
+            "exercise" -> exercise.json,
+            "key" -> lesson.key,
+            "level" -> level,
+            "progress" -> progress,
+            "coordinateGuides" -> Option.when(coordinates)(HexLearn.coordinateGuides)
+          )
         )
       )
       .flag(_.zoom):
-        main(id := "hex-learn", cls := "learn learn--run learn--hex")(
+        main(id := "hex-learn", cls := List("learn learn--run learn--hex" -> true, "learn--coordinates" -> coordinates))(
           div(cls := "learn__main main-board", id := "hex-learn-board"),
           div(cls := "learn__metadata")(
             st.aside(cls := "learn__side")(
@@ -104,12 +111,22 @@ object hexLearn:
           ),
           dialog(
             id := "hex-learn-intro",
-            cls := "learn__screen",
+            cls := List("learn__screen" -> true, "hex-learn__coordinate-intro" -> coordinates),
             aria("labelledby") := "hex-learn-intro-title"
           )(
-            h1(id := "hex-learn-intro-title")(lesson.name()),
-            div(cls := "round-svg")(lessonIcon(lesson)),
+            h1(
+              id := "hex-learn-intro-title",
+              coordinates.option(attr("tabindex") := "-1"),
+              coordinates.option(attr("autofocus").empty)
+            )(lesson.name()),
+            (!coordinates).option(div(cls := "round-svg")(lessonIcon(lesson))),
             p(lesson.rule()),
+            coordinates.option(
+              tag("figure")(
+                div(id := "hex-coordinate-diagram", attr("inert").empty, aria("hidden") := "true"),
+                tag("figcaption")(trl.glinskiCoordinatesDiagram())
+              )
+            ),
             (lesson.slug == "value").option:
               table(cls := "hex-learn__values")(
                 caption(trl.glinskiValueInPawns()),

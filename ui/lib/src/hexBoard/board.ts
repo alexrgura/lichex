@@ -14,11 +14,14 @@ export interface Position {
   check?: CellKey;
 }
 
+export type CoordinateGuide = Move & { kind: 'file' | 'rank' | 'intersection' };
+
 export interface BoardOptions {
   orientation: Color;
   pieceUrl: (piece: Piece) => string;
   cellLabel?: (key: CellKey) => string;
-  coordinates?: CoordinateMode;
+  coordinates?: CoordinateMode | 'diagram';
+  guides?: readonly CoordinateGuide[];
   onMove: (move: Move) => void;
   onSelect?: (key: CellKey) => void;
 }
@@ -174,6 +177,7 @@ function mountDrawing(board: SVGSVGElement, orientation: () => Color) {
   return {
     layer,
     redraw,
+    shape,
     clear() {
       if (!drawings.length) return;
       drawings = [];
@@ -182,7 +186,7 @@ function mountDrawing(board: SVGSVGElement, orientation: () => Color) {
   };
 }
 
-function drawCoordinates(group: SVGGElement, orientation: Color, mode: CoordinateMode): void {
+function drawCoordinates(group: SVGGElement, orientation: Color, mode: CoordinateMode | 'diagram'): void {
   group.replaceChildren();
 
   function label(kind: 'file' | 'rank' | 'square', text: string, x: number, y: number): void {
@@ -194,12 +198,12 @@ function drawCoordinates(group: SVGGElement, orientation: Color, mode: Coordinat
     group.append(element);
   }
 
-  if (mode === 'all') {
+  if (mode === 'all' || mode === 'diagram') {
     for (const cell of cells) {
       const { x, y } = project(cell, orientation);
-      label('square', glinskiCoordinate(cellKey(cell)), x, y + 17);
+      label('square', glinskiCoordinate(cellKey(cell)), x, y + (mode === 'diagram' ? 0 : 17));
     }
-    return;
+    if (mode === 'all') return;
   }
 
   const inside = mode === 'inside';
@@ -246,7 +250,7 @@ export function mountHexBoard(host: HTMLElement, initial: Position, options: Boa
   board.classList.add('hex-board');
   const drawing = mountDrawing(board, () => orientation);
   const coordinateMode = options.coordinates ?? 'outside';
-  const gutter = coordinateMode === 'outside' ? 18 : 0;
+  const gutter = coordinateMode === 'outside' || coordinateMode === 'diagram' ? 18 : 0;
   const viewWidth = height + gutter;
   const viewHeight = bounds + gutter;
   board.setAttribute('viewBox', `${-viewWidth} ${-viewHeight} ${viewWidth * 2} ${viewHeight * 2}`);
@@ -343,6 +347,19 @@ export function mountHexBoard(host: HTMLElement, initial: Position, options: Boa
     });
     board.append(group);
   }
+  const guides = svg('g');
+  guides.classList.add('hex-board__guides');
+  guides.setAttribute('aria-hidden', 'true');
+  function drawGuides() {
+    const colors = { file: '#00539b', rank: '#a13d00', intersection: '#242524' };
+    guides.replaceChildren(
+      ...(options.guides ?? []).map(guide => drawing.shape({ ...guide, color: colors[guide.kind] })),
+    );
+  }
+  if (options.guides) {
+    drawGuides();
+    board.append(guides);
+  }
   if (coordinateMode !== 'hidden') {
     drawCoordinates(coordinates, orientation, coordinateMode);
     board.append(coordinates);
@@ -361,6 +378,7 @@ export function mountHexBoard(host: HTMLElement, initial: Position, options: Boa
       orientation = next;
       if (coordinateMode !== 'hidden') drawCoordinates(coordinates, orientation, coordinateMode);
       render();
+      if (options.guides) drawGuides();
       drawing.redraw();
     },
     destroy() {

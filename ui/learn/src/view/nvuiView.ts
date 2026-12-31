@@ -13,7 +13,6 @@ import { hashNavigate } from '../hashRouting';
 import type { LearnNvuiContext } from '../learn.nvui';
 import type { LevelCtrl } from '../levelCtrl';
 import type { RunCtrl } from '../run/runCtrl';
-import { categs } from '../stage/list';
 import type { PromotionRole } from '../util';
 const promotionByChar: Record<string, PromotionRole> = {
   q: 'queen',
@@ -31,14 +30,14 @@ export function renderNvui(ctx: LearnNvuiContext): VNode {
 function renderMap(ctrl: LearnCtrl): VNode[] {
   return [
     hl('h1', `${i18n.learn.learnChess} ${i18n.learn.byPlaying}`),
-    ...categs.map(categ =>
+    ...ctrl.sideCtrl.categories().map(categ =>
       hl('section', [
         hl('h2', ctrl.sideCtrl.categoryName(categ.name, categ.stages)),
         hl(
           'ul',
           categ.stages.map(stage => {
             const [done, total] = ctrl.stageProgress(stage);
-            const status = ctrl.isStageIdComplete(stage.id) ? 'complete' : `${done} / ${total}`;
+            const status = done === total ? 'complete' : `${done} / ${total}`;
             return hl('li', [
               hl(
                 'a',

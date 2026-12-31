@@ -1,10 +1,13 @@
+import { h } from 'snabbdom';
+
 import { type Prop, propWithEffect } from 'lib';
 
 import type { LearnCtrl } from './ctrl';
 import { glinskiHref, hashHref } from './hashRouting';
 import type { LearnProgress, LearnOpts } from './learn';
 import * as scoring from './score';
-import { stageIdToCategId, type Stage, list as stageList } from './stage/list';
+import { categs, stageIdToCategId, type Stage, list as stageList } from './stage/list';
+import { assetUrl } from './util';
 
 export class SideCtrl {
   opts: LearnOpts;
@@ -48,14 +51,35 @@ export class SideCtrl {
     return glinskiHref(stage.key, firstIncomplete === undefined ? 1 : firstIncomplete + 1);
   };
 
+  categories = (): typeof categs => {
+    const lesson = this.opts.glinskiLessons?.coordinates;
+    if (!lesson) return categs;
+    const image = assetUrl + 'images/learn/treasure-map.svg';
+    const coordinates: Stage = {
+      id: stageList.length + 1,
+      key: 'coordinates',
+      title: lesson.title,
+      subtitle: lesson.rule,
+      image,
+      intro: lesson.rule,
+      complete: '',
+      illustration: h('img', { attrs: { src: image, alt: '' } }),
+      levels: [],
+    };
+    return categs.map(categ =>
+      categ.key === 'intermediate' ? { ...categ, stages: [coordinates, ...categ.stages] } : categ,
+    );
+  };
+
   progress = () => {
-    const total = stageList.reduce((sum, stage) => {
+    const stages = this.categories().flatMap(categ => categ.stages);
+    const total = stages.reduce((sum, stage) => {
       const [done, levels] = this.stageProgress(stage);
       if (!done) return sum;
       if (this.glinskiLesson(stage)) return sum + (10 * done) / levels;
       const rank = scoring.getStageRank(stage, this.stageScores(stage));
       return sum + (rank === 1 ? 10 : rank === 2 ? 8 : 5);
     }, 0);
-    return Math.round((total / (stageList.length * 10)) * 100);
+    return Math.round((total / (stages.length * 10)) * 100);
   };
 }

@@ -8,7 +8,7 @@ import type { LearnCtrl } from './ctrl';
 import { mapSideView } from './mapSideView';
 import { runView } from './run/runView';
 import * as scoring from './score';
-import { type Stage, categs } from './stage/list';
+import { type Stage } from './stage/list';
 import { assetUrl } from './util';
 
 export const view = (ctrl: LearnCtrl): VNode => (ctrl.inStage() ? runView(ctrl) : mapView(ctrl));
@@ -19,7 +19,7 @@ const mapView = (ctrl: LearnCtrl) =>
   h('div.learn.learn--map', [
     h('div.learn__side', mapSideView(ctrl)),
     h('div.learn__main.learn-stages', [
-      ...categs.map(categ =>
+      ...ctrl.sideCtrl.categories().map(categ =>
         h('div.categ', [
           h('h2', ctrl.sideCtrl.categoryName(categ.name, categ.stages)),
           h(
@@ -27,7 +27,8 @@ const mapView = (ctrl: LearnCtrl) =>
             categ.stages.map(stage => {
               const scores = ctrl.sideCtrl.stageScores(stage);
               const hexLesson = ctrl.sideCtrl.glinskiLesson(stage);
-              const complete = ctrl.isStageIdComplete(stage.id);
+              const [done, total] = ctrl.sideCtrl.stageProgress(stage);
+              const complete = done === total;
               const prevComplete = ctrl.isStageIdComplete(stage.id - 1);
               const status: Status = complete ? 'done' : prevComplete || scores.length ? 'ongoing' : 'future';
               const title = ctrl.sideCtrl.stageTitle(stage);

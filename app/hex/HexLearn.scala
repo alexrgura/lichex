@@ -372,7 +372,31 @@ object HexLearn:
     task(position, t.stalemateGoal): (_, after) =>
       !Glinski.inCheck(after, black) && Glinski.destinations(after).isEmpty
 
+  val coordinateGuides = List(
+    ("c6", "c1", List("a6")),
+    ("f8", "f1", List("c8", "i8")),
+    ("i4", "i1", List("l4"))
+  ).flatMap { (target, file, ranks) =>
+    val arrows = (file -> "file") :: ranks.map(_ -> "rank")
+    (arrows :+ (target -> "intersection")).map { (from, kind) =>
+      Json.obj("from" -> cell(from).key, "to" -> cell(target).key, "kind" -> kind)
+    }
+  }
+
+  private def findCoordinate(square: String) =
+    Exercise(List(Step(
+      Position(Map.empty, white), Map.empty, Nil, t.glinskiFindCoordinate,
+      square = Some(square), find = List(cell(square).key)
+    )))
+
   val intermediateLessons: List[Lesson] = List(
+    Lesson(
+      "coordinates",
+      t.glinskiCoordinates,
+      t.glinskiCoordinatesIntro,
+      List("c6", "f8", "i4", "f11", "l1").map(findCoordinate),
+      Some("treasure-map")
+    ),
     Lesson(
       "setup",
       t.boardSetup,

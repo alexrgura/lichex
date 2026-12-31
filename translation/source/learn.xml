@@ -260,6 +260,10 @@ in two moves!</string>
   <string name="glinskiBlockCheck">Get out of check by moving a piece between the attacker and your king.</string>
   <string name="glinskiTryAgain">That move does not meet the goal. Try again.</string>
   <string name="glinskiLessonIntro">Lesson introduction</string>
+  <string name="glinskiCoordinates">Board coordinates</string>
+  <string name="glinskiCoordinatesIntro">A hex is named by its file letter followed by its rank number. Files run straight along the board from a to l, skipping j. Follow a file from its letter and a rank from either edge to find where they meet.</string>
+  <string name="glinskiCoordinatesDiagram">Blue arrows follow files. Orange arrows follow ranks. The circled intersections are c6, f8, and i4. Hexes on a rank share the same number. Follow the numbered rank toward the central f-file, where its two sides meet.</string>
+  <string name="glinskiFindCoordinate">Select the hex %s.</string>
   <string name="glinskiSetupIntro">Gliński chess starts with nine pawns and three bishops for each side. The bishops share the central file and each travels on a different colour. The queen and king start on either side of that file.</string>
   <string name="glinskiFindKing">Select the white king on its starting hex.</string>
   <string name="glinskiFindQueen">Select the white queen on its starting hex.</string>

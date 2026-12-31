@@ -5,7 +5,6 @@ import type { LearnCtrl } from './ctrl';
 import { BASE_LEARN_PATH } from './hashRouting';
 import { getStageRank } from './score';
 import type { SideCtrl } from './sideCtrl';
-import { categs } from './stage/list';
 import { assetUrl } from './util';
 
 export function mapSideView(ctrl: LearnCtrl) {
@@ -19,7 +18,7 @@ function renderInStage(ctrl: SideCtrl) {
   return div('.learn__side-map', [
     div('.stages', [
       a(BASE_LEARN_PATH)('.back', [helmImg(), i18n.site.menu]),
-      ...categs.map((categ, categId) =>
+      ...ctrl.categories().map((categ, categId) =>
         div('.categ', { class: { active: categId === ctrl.categId() } }, [
           h2(
             {

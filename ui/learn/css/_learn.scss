@@ -45,6 +45,20 @@
     background: rgb(0 0 0 / 0.65);
   }
 
+  &.hex-learn__coordinate-intro {
+    width: 34rem;
+    padding: 1rem;
+
+    figure {
+      margin: 0 auto;
+      max-width: 24rem;
+    }
+
+    figcaption {
+      margin: 0.5rem 0 1rem;
+    }
+  }
+
   .round-svg {
     width: 140px;
     height: 140px;
@@ -78,5 +92,16 @@
     td {
       text-align: end;
     }
+  }
+}
+
+.learn--coordinates .learn__table .title {
+  h2 {
+    white-space: normal;
+  }
+
+  .text {
+    min-width: 0;
+    padding-inline-end: 0.75rem;
   }
 }

@@ -33,3 +33,15 @@
   paint-order: stroke fill;
   font-size: 9px;
 }
+
+.hex-board__guides {
+  pointer-events: none;
+}
+
+.hex-board__coordinates--diagram [data-square] {
+  fill: #1c1713;
+  stroke: #fff3db;
+  stroke-width: 3px;
+  paint-order: stroke fill;
+  font-size: 15px;
+}
