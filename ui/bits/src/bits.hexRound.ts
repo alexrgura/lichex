@@ -258,6 +258,7 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
       coordinates: boardCoordinates(),
       pieceUrl: hexPieceUrl,
       trackModifiers: true,
+      isPromotion: move => !!state && needsPromotion(state.position, move),
       onMove: chooseMove,
     },
   );

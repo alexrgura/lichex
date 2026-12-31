@@ -23,6 +23,7 @@ export interface BoardOptions {
   coordinates?: CoordinateMode | 'diagram';
   guides?: readonly CoordinateGuide[];
   trackModifiers?: boolean;
+  isPromotion?: (move: Move) => boolean;
   onMove: (move: Move, ctrlKey: boolean) => void;
   onSelect?: (key: CellKey) => void;
 }
@@ -91,6 +92,14 @@ type DrawingGesture = { pointer: number; from: CellKey; to?: CellKey; color: str
 // The button mask can still identify a primary press when macOS reports its button as secondary.
 const primaryPointer = (event: PointerEvent) => event.button === 0 || event.buttons === 1;
 
+function pointerCell(board: SVGSVGElement, event: MouseEvent, orientation: Color): CellKey | undefined {
+  const transform = board.getScreenCTM();
+  if (!transform) return;
+  const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(transform.inverse());
+  const cell = cellAt(point.x, point.y, orientation);
+  return cell && cellKey(cell);
+}
+
 function mountDrawing(board: SVGSVGElement, orientation: () => Color) {
   const layer = svg('g');
   layer.classList.add('hex-board__drawings');
@@ -98,13 +107,7 @@ function mountDrawing(board: SVGSVGElement, orientation: () => Color) {
   let drawings: Drawing[] = [];
   let gesture: DrawingGesture | undefined;
 
-  function keyAt(event: PointerEvent): CellKey | undefined {
-    const transform = board.getScreenCTM();
-    if (!transform) return;
-    const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(transform.inverse());
-    const cell = cellAt(point.x, point.y, orientation());
-    return cell && cellKey(cell);
-  }
+  const keyAt = (event: PointerEvent) => pointerCell(board, event, orientation());
 
   function center(key: CellKey) {
     const [q, r] = key.split(',').map(Number);
@@ -183,7 +186,8 @@ function mountDrawing(board: SVGSVGElement, orientation: () => Color) {
     redraw,
     shape,
     clear() {
-      if (!drawings.length) return;
+      if (!drawings.length && !gesture) return;
+      gesture = undefined;
       drawings = [];
       redraw();
     },
@@ -360,13 +364,6 @@ export function mountHexBoard(host: HTMLElement, initial: Position, options: Boa
       primaryPress = undefined;
       if (!press?.handled) activateFromPointer(event.ctrlKey || controlDown || !!press?.ctrlKey);
     });
-    // A Mac Control-click can arrive as a secondary context menu after a primary press.
-    group.addEventListener('contextmenu', event => {
-      if (primaryPress?.key !== key || !primaryPress.ctrlKey || primaryPress.handled) return;
-      event.preventDefault();
-      primaryPress.handled = true;
-      activateFromPointer(true);
-    });
     group.addEventListener('keydown', event => {
       if (event.key === 'Enter' || event.key === ' ') {
         event.preventDefault();
@@ -384,6 +381,31 @@ export function mountHexBoard(host: HTMLElement, initial: Position, options: Boa
     });
     board.append(group);
   }
+  board.addEventListener('contextmenu', event => {
+    const tile = (event.target as Element).closest<SVGGElement>('[data-cell]');
+    const key = (tile?.dataset.cell as CellKey | undefined) ?? pointerCell(board, event, orientation);
+    if (!key || primaryPress?.handled) return;
+    const primaryControl = primaryPress?.key === key && primaryPress.ctrlKey;
+
+    // Some macOS browsers deliver Control-click entirely as a secondary gesture.
+    // Resolve that ambiguity only for a promotion in progress or a pawn ready to promote.
+    if (!primaryControl) {
+      const isPromotion = options.isPromotion;
+      if (!(event.ctrlKey || controlDown) || !isPromotion) return;
+      const candidates = position.destinations.get(selected ?? key);
+      const promotes = selected
+        ? candidates?.has(key) && isPromotion({ from: selected, to: key })
+        : candidates && Array.from(candidates).some(to => isPromotion({ from: key, to }));
+      if (!promotes) return;
+    }
+
+    event.preventDefault();
+    primaryPress = { key, ctrlKey: true, handled: true };
+    drawing.clear();
+    views.get(key)?.group.focus();
+    activate(key, true);
+  });
+
   const guides = svg('g');
   guides.classList.add('hex-board__guides');
   guides.setAttribute('aria-hidden', 'true');
