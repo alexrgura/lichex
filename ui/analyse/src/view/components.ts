@@ -35,6 +35,7 @@ import type RelayCtrl from '../study/relay/relayCtrl';
 import { findTag } from '../study/studyChapters';
 import type StudyCtrl from '../study/studyCtrl';
 import type * as studyDeps from '../study/studyDeps';
+import { renderAnalysisInputPair } from './analysisInputPair';
 import renderClocks from './clocks';
 import { renderMaterialDiffs } from './materialDiffs';
 
@@ -168,8 +169,8 @@ export function renderInputs(ctrl: AnalyseCtrl): VNode | undefined {
   if (ctrl.ongoing || !ctrl.data.userAnalysis) return undefined;
   if (ctrl.redirecting) return spinner();
   return hl('div.copyables', [
-    hl('div.pair', [
-      hl('label.name', 'FEN'),
+    renderAnalysisInputPair(
+      'FEN',
       hl('input.copyable', {
         attrs: { spellcheck: 'false', enterkeyhint: 'done' },
         hook: {
@@ -192,10 +193,10 @@ export function renderInputs(ctrl: AnalyseCtrl): VNode | undefined {
           },
         },
       }),
-    ]),
+    ),
     hl('div.pgn', [
-      hl('div.pair', [
-        hl('label.name', 'PGN'),
+      renderAnalysisInputPair(
+        'PGN',
         hl('textarea.copyable', {
           attrs: { spellcheck: 'false' },
           class: { 'is-error': !!ctrl.pgnError },
@@ -247,7 +248,7 @@ export function renderInputs(ctrl: AnalyseCtrl): VNode | undefined {
           { attrs: dataIcon(licon.CautionTriangle), class: { 'is-error': !!ctrl.pgnError } },
           renderPgnError(ctrl.pgnError),
         ),
-      ]),
+      ),
     ]),
   ]);
 }

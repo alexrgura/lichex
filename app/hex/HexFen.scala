@@ -71,6 +71,17 @@ object HexFen:
 
   def cell(name: String): Option[Cell] = squares.get(name)
 
+  private val analysisMove =
+    "(?:[PNBRQK])?([abcdefghikl](?:1[01]|[1-9]))[-–x]?([abcdefghikl](?:1[01]|[1-9]))(?:=?([QRBNqrbn]))?[+#]?".r
+
+  def readAnalysisMove(text: String): Option[Move] = text match
+    case analysisMove(from, to, promotion) =>
+      for
+        source <- squares.get(from)
+        target <- squares.get(to)
+      yield Move(source.key, target.key, Option(promotion).flatMap(_.headOption).flatMap(c => roles.get(c.toLower)))
+    case _ => None
+
   def readMove(text: String): Option[Move] = text match
     case engineMove(from, to, promotion) =>
       for

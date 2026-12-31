@@ -158,17 +158,7 @@ object hexRound:
             div(id := "hex-analysis-engine"),
             div(id := "hex-analysis-moves")
           ),
-          div(cls := "analyse__underboard")(
-            form(cls := "copyables hex-analysis__fen", id := "hex-analysis-fen-form", action := "/hex/analysis")(
-              div(cls := "pair")(
-                label(cls := "name", `for` := "hex-analysis-fen")("FEN"),
-                input(cls := "copyable", id := "hex-analysis-fen", name := "fen", spellcheck := false,
-                  autocomplete := "off", maxlength := 256, value := fen.getOrElse("")),
-                button(cls := "button button-thin", tpe := "submit")("Load FEN")
-              ),
-              p(id := "hex-analysis-fen-error", attr("role") := "alert")
-            )
-          ),
+          div(cls := "analyse__underboard")(div(id := "hex-analysis-inputs")),
           st.aside(cls := "analyse__side")(
             views.analyse.ui.variantSelector(None, includeHex = true),
             gameId.map(id =>

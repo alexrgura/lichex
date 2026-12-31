@@ -1,4 +1,5 @@
-import { mountHexBoard, type CellKey, type Color } from 'lib/hexBoard/board';
+import { isComposing } from 'lib';
+import { glinskiCoordinate, mountHexBoard, type CellKey, type Color } from 'lib/hexBoard/board';
 import {
   boardCoordinates,
   boardPosition,
@@ -10,12 +11,16 @@ import {
 } from 'lib/hexBoard/game';
 import { mountHexPromotion, promotionPreview } from 'lib/hexBoard/promotion';
 import { licon } from 'lib/licon';
-import { hl, mountApp } from 'lib/view';
+import type { TreeNodeLite } from 'lib/tree/types';
+import { bind, dataIcon, hl, mountApp, onInsert } from 'lib/view';
 import { json, jsonHeader, xhrHeader, url } from 'lib/xhr';
 
+import { parseHexPgn, renderHexPgn } from './hexPgn';
 import { HexZero } from './hexZero';
 import { SettingsCtrl } from './settingsCtrl';
+import { moveContextAction, openMoveContextMenu } from './treeView/contextMenu';
 import { MoveTreeInteraction, renderMoveTree } from './treeView/treeView';
+import { renderAnalysisInputPair } from './view/analysisInputPair';
 import { renderReplayControls, type ReplayJump } from './view/controls';
 import {
   defaultSearch,
@@ -88,7 +93,7 @@ async function searchLecot(fen: string, { depth, seconds }: SearchOptions): Prom
 function setup(root: HTMLElement): void {
   const start: AnalysisNode = { id: '', path: '', ply: 0, children: [] };
   const mainline = [start];
-  const baseFen = root.dataset.fen || undefined;
+  let baseFen = root.dataset.fen || undefined;
   const available = { lecot: root.dataset.engine === 'true', zero: root.dataset.zero === 'true' };
   const zero = new HexZero();
   const preferredEngine = localStorage.getItem('hex-analysis.engine');
@@ -125,9 +130,13 @@ function setup(root: HTMLElement): void {
   let running: HexEngineId | undefined;
   const engineErrors = new Map<HexEngineId, { node: AnalysisNode; message: string }>();
   const boardHost = root.querySelector<HTMLElement>('#hex-analysis-board')!;
-  const fenForm = root.querySelector<HTMLFormElement>('#hex-analysis-fen-form')!;
-  const fenField = root.querySelector<HTMLInputElement>('#hex-analysis-fen')!;
-  const fenError = root.querySelector<HTMLElement>('#hex-analysis-fen-error')!;
+  let fenDraft: string | undefined;
+  let pgnDraft: string | undefined;
+  let fenError = '';
+  let pgnError = '';
+  let menuNode: AnalysisNode | undefined;
+  let pendingDeletion: string | undefined;
+  let pendingCopy: string | undefined;
   let status = '';
   let showStatus = false;
   const board = mountHexBoard(
@@ -197,6 +206,8 @@ function setup(root: HTMLElement): void {
     path: () => current.path,
     jump: path => void select(nodes.get(path), false),
     redraw: () => redrawMoves(),
+    contextMenuOnRightClick: true,
+    contextMenu: (event, path) => showContextMenu(event, nodes.get(path)),
     keyboard: true,
   });
 
@@ -212,6 +223,10 @@ function setup(root: HTMLElement): void {
               path: current.path,
               keyboard: true,
               visibleChildren: node => node.children,
+              contextMenuPath: menuNode?.path,
+              pendingDeletionPath: pendingDeletion,
+              isPendingCopy: path =>
+                !!pendingCopy && (path.startsWith(pendingCopy) || pendingCopy.startsWith(path)),
             },
             settings.inline ? 'inline' : 'column',
           ),
@@ -226,6 +241,214 @@ function setup(root: HTMLElement): void {
         ]),
       ]),
   });
+
+  const redrawInputs = mountApp({
+    el: root.querySelector('#hex-analysis-inputs')!,
+    makeCtrl: redraw => redraw,
+    view: () =>
+      hl('div.copyables', [
+        renderAnalysisInputPair(
+          'FEN',
+          hl('input.copyable', {
+            attrs: {
+              id: 'hex-analysis-fen',
+              'aria-label': 'FEN',
+              spellcheck: 'false',
+              enterkeyhint: 'done',
+              maxlength: 256,
+            },
+            hook: inputHooks(
+              () => fenDraft ?? current.data?.fen ?? baseFen ?? '',
+              value => {
+                fenDraft = value;
+                fenError = '';
+                redrawInputs();
+              },
+              importFen,
+            ),
+          }),
+          inputError(fenError),
+        ),
+        hl('div.pgn', [
+          renderAnalysisInputPair(
+            'PGN',
+            hl('textarea.copyable', {
+              attrs: {
+                id: 'hex-analysis-pgn',
+                'aria-label': 'PGN',
+                spellcheck: 'false',
+                enterkeyhint: 'done',
+                maxlength: 100000,
+              },
+              class: { 'is-error': !!pgnError },
+              hook: inputHooks(
+                () => pgnDraft ?? exportPgn(),
+                value => {
+                  pgnDraft = value;
+                  pgnError = '';
+                  redrawInputs();
+                },
+                importPgn,
+              ),
+            }),
+            hl(
+              'button.button.button-thin.bottom-item.bottom-action.text.hex-analysis__copy-pgn',
+              {
+                attrs: {
+                  type: 'button',
+                  'aria-label': i18n.study.copyChapterPgn,
+                  ...dataIcon(licon.Clipboard),
+                },
+                hook: bind('click', () => void copyPgn(exportPgn())),
+              },
+              i18n.study.copyChapterPgn,
+            ),
+            inputError(pgnError),
+          ),
+        ]),
+      ]),
+  });
+
+  function inputError(message: string) {
+    return hl(
+      'div.bottom-item.bottom-error',
+      {
+        attrs: { ...dataIcon(licon.CautionTriangle), role: 'alert' },
+        class: { 'is-error': !!message },
+      },
+      message,
+    );
+  }
+
+  function inputHooks(value: () => string, edit: (value: string) => void, submit: (value: string) => void) {
+    const sync = (element: HTMLInputElement | HTMLTextAreaElement) => {
+      const text = value();
+      if (element.value !== text) element.value = text;
+    };
+    return {
+      ...onInsert<HTMLInputElement | HTMLTextAreaElement>(element => {
+        sync(element);
+        element.addEventListener('input', () => edit(element.value));
+        element.addEventListener('keydown', event => {
+          if (
+            !(event instanceof KeyboardEvent) ||
+            event.key !== 'Enter' ||
+            isComposing(event) ||
+            event.shiftKey ||
+            event.ctrlKey ||
+            event.metaKey ||
+            event.altKey
+          )
+            return;
+          event.preventDefault();
+          submit(element.value.trim());
+        });
+      }),
+      postpatch: (_: unknown, vnode: { elm?: Node }) =>
+        sync(vnode.elm as HTMLInputElement | HTMLTextAreaElement),
+    };
+  }
+
+  function exportPgn(node?: AnalysisNode, followMainline = false): string {
+    const exported = new Map<AnalysisNode, TreeNodeLite>();
+    function convert(source: AnalysisNode, ply: number): TreeNodeLite {
+      const move = source.move;
+      const san =
+        move &&
+        glinskiCoordinate(move.from) +
+          (move.capture ? 'x' : '-') +
+          glinskiCoordinate(move.to) +
+          (move.promotion ? '=' + (move.promotion === 'knight' ? 'N' : move.promotion[0].toUpperCase()) : '');
+      const output: TreeNodeLite = {
+        id: source.id,
+        ply,
+        fen: source.data?.fen ?? '',
+        san,
+        children: source.children.map(child => convert(child, ply + 1)),
+      };
+      exported.set(source, output);
+      return output;
+    }
+    const pgnRoot = convert(start, start.ply);
+    if (!node) return renderHexPgn(pgnRoot, baseFen);
+    const path: TreeNodeLite[] = [];
+    for (let step: AnalysisNode | undefined = node; step; step = step.parent) path.push(exported.get(step)!);
+    return renderHexPgn(pgnRoot, baseFen, path.reverse(), !followMainline);
+  }
+
+  async function copyPgn(text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      pgnError = 'Could not copy PGN.';
+      redrawInputs();
+    }
+  }
+
+  function showContextMenu(event: MouseEvent, node?: AnalysisNode) {
+    if (!node?.parent || busy) return;
+    let main = true;
+    for (let child = node; child.parent; child = child.parent)
+      if (child.parent.children[0] !== child) main = false;
+    const highlight = (type: 'copy' | 'delete', path?: string) => {
+      if (type === 'copy') pendingCopy = path;
+      else pendingDeletion = path;
+      redrawMoves();
+    };
+    if (
+      openMoveContextMenu(
+        event,
+        [
+          hl('p.title', node.san),
+          !main &&
+            moveContextAction(licon.Checkmark, i18n.site.makeMainLine, () => {
+              for (let child = node; child.parent; child = child.parent) {
+                const parent: AnalysisNode = child.parent;
+                parent.children = [child, ...parent.children.filter(sibling => sibling !== child)];
+                parent.preferred = child;
+              }
+              redrawControls();
+              redrawInputs();
+            }),
+          moveContextAction(
+            licon.Clipboard,
+            main ? i18n.site.copyMainLinePgn : i18n.site.copyVariationPgn,
+            () => void copyPgn(exportPgn(node, main)),
+            () => highlight('copy', node.path),
+            () => highlight('copy'),
+          ),
+          moveContextAction(
+            licon.Trash,
+            i18n.site.deleteFromHere,
+            () => deleteBranch(node),
+            () => highlight('delete', node.path),
+            () => highlight('delete'),
+          ),
+        ],
+        () => {
+          menuNode = undefined;
+          pendingCopy = undefined;
+          pendingDeletion = undefined;
+          redrawMoves();
+        },
+      )
+    )
+      menuNode = node;
+  }
+
+  function deleteBranch(node: AnalysisNode) {
+    const parent = node.parent;
+    if (!parent || busy) return;
+    parent.children = parent.children.filter(child => child !== node);
+    if (parent.preferred === node) parent.preferred = undefined;
+    for (const path of nodes.keys()) if (path.startsWith(node.path)) nodes.delete(path);
+    if (current.path.startsWith(node.path)) void select(parent);
+    else {
+      redrawControls();
+      redrawMoves();
+      redrawInputs();
+    }
+  }
 
   const redrawEngine = mountApp({
     el: root.querySelector('#hex-analysis-engine')!,
@@ -359,7 +582,7 @@ function setup(root: HTMLElement): void {
     node.data = data;
     node.ply = data.ply;
     current = node;
-    fenField.value = data.fen;
+    fenDraft = undefined;
     for (let child = node; child.parent; child = child.parent) child.parent.preferred = child;
     board.setPosition(boardPosition(data.position, data.destinations));
     const turn = data.position.turn === 'white' ? i18n.site.whitePlays : i18n.site.blackPlays;
@@ -375,6 +598,7 @@ function setup(root: HTMLElement): void {
     if (scroll) tree.requestAutoScroll('instant');
     redrawMoves();
     redrawEngine();
+    redrawInputs();
     void updateEngine();
   }
 
@@ -397,7 +621,10 @@ function setup(root: HTMLElement): void {
     try {
       show(node, await loadPosition(node, baseFen), scroll);
     } catch {
-      if (baseFen && node === start && !node.data) fenError.textContent = 'Invalid Gliński FEN.';
+      if (baseFen && node === start && !node.data) {
+        fenError = i18n.site.invalidFen;
+        redrawInputs();
+      }
       showError('Could not load that position. Try again.');
     } finally {
       busy = false;
@@ -435,27 +662,71 @@ function setup(root: HTMLElement): void {
     }
   }
 
-  fenForm.addEventListener('submit', async event => {
-    event.preventDefault();
-    const button = fenForm.querySelector<HTMLButtonElement>('button')!;
-    if (button.disabled) return;
-    button.disabled = true;
-    const fen = fenField.value.trim();
-    fenError.textContent = '';
+  async function importFen(fen: string) {
+    if (busy || fen === current.data?.fen) return;
+    busy = true;
+    redrawControls();
     try {
       const data = await loadPosition(start, fen || undefined);
       const target = url('/hex/analysis', { fen: fen ? data.fen : undefined, color: orientation });
-      // A FEN starts a fresh tree, so returning to the previous page also returns to its original game.
       if (location.pathname + location.search === target && !location.hash) location.reload();
       else location.assign(target);
     } catch {
-      fenError.textContent =
-        'Invalid Gliński FEN. Check the 11 files, the side to move, and the move counters.';
-      fenField.focus();
+      fenError = i18n.site.invalidFen;
+      redrawInputs();
     } finally {
-      button.disabled = false;
+      busy = false;
+      redrawControls();
     }
-  });
+  }
+
+  async function importPgn(text: string) {
+    if (busy || text === exportPgn()) return;
+    busy = true;
+    redrawControls();
+    try {
+      const input = parseHexPgn(text);
+      const response = await fetch('/hex/analysis/import', {
+        method: 'POST',
+        headers: analysisHeaders,
+        body: JSON.stringify(input),
+      });
+      if (!response.ok) throw new Error(await response.text());
+      const imported = (await response.json()) as {
+        initial: AnalysisPosition;
+        moves: { parent: number; move: RecordedMove }[];
+      };
+      promotion.dismiss();
+      zero.cancel?.();
+      engineVersion++;
+      engineErrors.clear();
+      nodes.clear();
+      nodes.set('', start);
+      start.children = [];
+      start.preferred = undefined;
+      start.evaluations = undefined;
+      start.data = imported.initial;
+      start.ply = imported.initial.ply;
+      baseFen = input.fen ? imported.initial.fen : undefined;
+      const order = [start];
+      for (const { parent, move } of imported.moves) {
+        const branch = order[parent];
+        const child =
+          branch.children.find(existing => sameMove(existing.move, move)) ?? addChild(branch, move);
+        order.push(child);
+      }
+      pgnDraft = undefined;
+      pgnError = '';
+      fenError = '';
+      show(start, imported.initial);
+    } catch (error) {
+      pgnError = error instanceof Error ? error.message : i18n.site.invalidPgn;
+      redrawInputs();
+    } finally {
+      busy = false;
+      redrawControls();
+    }
+  }
 
   const replayKeys: Partial<Record<string, ReplayJump>> = {
     ArrowLeft: 'prev',

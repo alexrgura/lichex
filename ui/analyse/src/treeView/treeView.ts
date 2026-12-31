@@ -20,6 +20,7 @@ interface MoveTreeNavigation {
   path: () => TreePath;
   jump: (path: TreePath) => void;
   redraw: () => void;
+  contextMenuOnRightClick?: boolean;
   contextMenu?: (event: MouseEvent, path: TreePath) => void;
   keyboard?: boolean;
 }
@@ -44,7 +45,7 @@ export class MoveTreeInteraction {
             navigation.redraw();
             return false;
           };
-          if (site.debug) {
+          if (site.debug && !navigation.contextMenuOnRightClick) {
             el.ondblclick = ctxMenuCallback; // dont steal movelist right clicks from dev tools in debug
           } else {
             el.oncontextmenu = ctxMenuCallback; // otherwise, standard prod behavior

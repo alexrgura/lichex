@@ -50,6 +50,11 @@ export function renderNodesHtml(nodes: PgnNode[]): MaybeVNodes {
 }
 
 export function renderNodesPgn(game: Game, nodeList: TreeNodeLite[], includeSubVariations: boolean): string {
+  const pgn = renderVariationMoves(nodeList, includeSubVariations);
+  return pgn ? renderPgnTags(game) + pgn : '';
+}
+
+export function renderVariationMoves(nodeList: TreeNodeLite[], includeSubVariations: boolean): string {
   const nonRootNodes = nodeList.filter(node => node.san);
   let pgn = '';
 
@@ -69,5 +74,5 @@ export function renderNodesPgn(game: Game, nodeList: TreeNodeLite[], includeSubV
 
   pgn += renderNodesTxt(nodeList[nodeList.length - 1], nonRootNodes.length === 0, includeSubVariations);
 
-  return pgn ? renderPgnTags(game) + pgn : '';
+  return pgn;
 }

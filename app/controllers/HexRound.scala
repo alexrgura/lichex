@@ -65,6 +65,7 @@ final class HexRound(env: Env) extends LilaController(env):
     case Route("GET", "/hex/rating") => rating
     case Route("GET", "/hex/analysis") => freeAnalysis
     case Route("POST", "/hex/analysis") => analysePosition
+    case Route("POST", "/hex/analysis/import") => importAnalysis
     case Route("POST", "/hex/analysis/engine") => engineAnalysis
     case Route("GET", gameAnalysisPath(id)) => gameAnalysis(id)
     case Route("POST", "/hex/games") => create
@@ -146,18 +147,49 @@ final class HexRound(env: Env) extends LilaController(env):
               }
             }
             fuccess(step.fold(BadRequest("Illegal move in analysis line")) { (state, recorded) =>
-              val position = state.position
-              val destinations = Glinski.destinations(position)
-              noStore(Ok(Json.obj(
-                "position" -> position,
-                "fen" -> state.fen,
-                "ply" -> state.ply,
-                "destinations" -> destinations,
-                "status" -> boardResult(position, destinations),
-                "check" -> Glinski.inCheck(position, position.turn),
-                "move" -> recorded
-              )))
+              noStore(Ok(analysisPositionJson(state, recorded)))
             })
+
+  private def analysisPositionJson(state: HexFen.State, recorded: Option[JsObject] = None): JsObject =
+    val position = state.position
+    val destinations = Glinski.destinations(position)
+    Json.obj(
+      "position" -> position,
+      "fen" -> state.fen,
+      "ply" -> state.ply,
+      "destinations" -> destinations,
+      "status" -> boardResult(position, destinations),
+      "check" -> Glinski.inCheck(position, position.turn),
+      "move" -> recorded
+    )
+
+  private def importAnalysis = OpenBodyOf(parse.json(256_000)):
+    val json = summon[BodyContext[JsValue]].body.body
+    val request = for
+      fen <- (json \ "fen").validateOpt[String].asOpt
+      initial <- fen.fold(Option(HexFen.initial))(HexFen.read)
+      moves <- (json \ "moves").asOpt[Vector[JsObject]].filter(_.size <= 2048)
+    yield (initial, moves)
+    request match
+      case None => fuccess(BadRequest("Invalid Gliński PGN or FEN"))
+      case Some((initial, moves)) =>
+        val states = scala.collection.mutable.ArrayBuffer(initial)
+        val records = Vector.newBuilder[JsObject]
+        val invalid = moves.find { row =>
+          val result = for
+            parent <- (row \ "parent").asOpt[Int].filter(i => i >= 0 && i < states.size)
+            token <- (row \ "san").asOpt[String].filter(_.length <= 24)
+            move <- HexFen.readAnalysisMove(token)
+            before = states(parent)
+            after <- before.play(move)
+          yield
+            states += after
+            records += Json.obj("parent" -> parent, "move" -> Glinski.recordedMove(before.position, move))
+          result.isEmpty
+        }
+        fuccess(invalid.fold(noStore(Ok(Json.obj("initial" -> analysisPositionJson(initial), "moves" -> records.result())))) { row =>
+          BadRequest(s"Invalid Gliński move: ${(row \ "san").asOpt[String].fold("?")(_.take(24))}")
+        })
 
   private def engineAnalysis = OpenBodyOf(parse.json(4096)):
     val json = summon[BodyContext[JsValue]].body.body

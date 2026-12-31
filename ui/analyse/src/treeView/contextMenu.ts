@@ -1,7 +1,7 @@
 import { isTouchDevice } from 'lib/device';
 import { licon, type LiconValue } from 'lib/licon';
 import type { TreePath } from 'lib/tree/types';
-import { type VNode, onInsert, hl, dataIcon, svgIcon } from 'lib/view';
+import { type VNode, type LooseVNodes, onInsert, hl, dataIcon, svgIcon } from 'lib/view';
 
 import type AnalyseCtrl from '@/ctrl';
 import { renderNodesPgn } from '@/pgnExport';
@@ -9,25 +9,55 @@ import * as studyView from '@/study/studyView';
 import { patch, nodeFullName } from '@/view/util';
 
 export function renderContextMenu(e: MouseEvent, ctrl: AnalyseCtrl, path: TreePath): void {
-  let pos = getPosition(e);
-  if (pos === null) {
-    if (ctrl.contextMenuPath) return;
-    pos = { x: 0, y: 0 };
-  }
+  const opened = openMoveContextMenu(e, actions(ctrl, path), () => {
+    ctrl.contextMenuPath = undefined;
+    ctrl.redraw();
+  });
+  if (opened) ctrl.contextMenuPath = path;
+}
 
+let closeCurrentMenu: (() => void) | undefined;
+
+export function openMoveContextMenu(event: MouseEvent, content: LooseVNodes, onClose: () => void): boolean {
+  if (!getPosition(event) && closeCurrentMenu) return false;
+  closeCurrentMenu?.();
+  const position = getPosition(event) ?? { x: 0, y: 0 };
   const el = ($('#' + elementId)[0] ||
     $('<div id="' + elementId + '">').appendTo($('body'))[0]) as HTMLElement;
-  ctrl.contextMenuPath = path;
-  function close(e: MouseEvent) {
-    if (e.button === 2) return; // right click
-    ctrl.contextMenuPath = undefined;
-    document.removeEventListener('click', close, false);
-    $('#' + elementId).removeClass('visible');
-    ctrl.redraw();
+  function close() {
+    document.removeEventListener('click', click);
+    document.removeEventListener('keydown', keydown);
+    $('#' + elementId).removeClass('visible transparent');
+    closeCurrentMenu = undefined;
+    onClose();
   }
-  document.addEventListener('click', close, false);
+  function click(event: MouseEvent) {
+    if (event.button !== 2) close();
+  }
+  function keydown(event: KeyboardEvent) {
+    if (event.key === 'Escape') close();
+  }
+  closeCurrentMenu = close;
+  document.addEventListener('click', click);
+  document.addEventListener('keydown', keydown);
   el.replaceChildren();
-  patch(el, view(ctrl, path, pos));
+  patch(
+    el,
+    hl(
+      'div#' + elementId + '.visible',
+      {
+        hook: {
+          ...onInsert(elm => {
+            elm.addEventListener('contextmenu', e => e.preventDefault());
+            positionMenu(elm, position);
+          }),
+          postpatch: (_, vnode) => positionMenu(vnode.elm as HTMLElement, position),
+        },
+      },
+      content,
+    ),
+  );
+  return true;
 }
 
 interface Coords {
@@ -71,7 +101,7 @@ function positionMenu(menu: HTMLElement, coords: Coords): void {
       : (menu.style.top = coords.y + 'px');
 }
 
-function action(
+export function moveContextAction(
   icon: LiconValue | VNode,
   text: string,
   onClick: () => void,
@@ -103,7 +133,7 @@ function action(
   );
 }
 
-function view(ctrl: AnalyseCtrl, path: TreePath, coords: Coords): VNode {
+function actions(ctrl: AnalyseCtrl, path: TreePath): LooseVNodes {
   const { tree, idbTree } = ctrl;
   const canPrune = ctrl.ongoing && path.startsWith(ctrl.initialPath); // correspondence
   const node = tree.nodeAtPath(path);
@@ -113,55 +143,44 @@ function view(ctrl: AnalyseCtrl, path: TreePath, coords: Coords): VNode {
     if (iter === node) canPromote = false;
   }
 
-  return hl(
-    'div#' + elementId + '.visible',
-    {
-      hook: {
-        ...onInsert(elm => {
-          elm.addEventListener('contextmenu', e => (e.preventDefault(), false));
-          positionMenu(elm, coords);
-        }),
-        postpatch: (_, vnode) => positionMenu(vnode.elm as HTMLElement, coords),
-      },
-    },
-    [
-      hl('p.title', nodeFullName(node)),
+  return [
+    hl('p.title', nodeFullName(node)),
 
-      idbTree.someCollapsedOf(false) && // with variation hiding enabled, collapse/expand all are most common
-        action(licon.MinusButton, 'Collapse all', () => idbTree.setCollapsedFrom('', true)),
+    idbTree.someCollapsedOf(false) && // with variation hiding enabled, collapse/expand all are most common
+      moveContextAction(licon.MinusButton, 'Collapse all', () => idbTree.setCollapsedFrom('', true)),
 
-      idbTree.someCollapsedOf(true) &&
-        action(licon.PlusButton, 'Expand all', () => idbTree.setCollapsedFrom('', false)),
+    idbTree.someCollapsedOf(true) &&
+      moveContextAction(licon.PlusButton, 'Expand all', () => idbTree.setCollapsedFrom('', false)),
 
-      canPrune && action(svgIcon('prune'), 'Prune to main line', () => ctrl.pruneToMainline(path)), // correspondence
+    canPrune && moveContextAction(svgIcon('prune'), 'Prune to main line', () => ctrl.pruneToMainline(path)), // correspondence
 
-      canPromote && action(licon.UpTriangle, i18n.site.promoteVariation, () => ctrl.promote(path, false)),
-      !onMainline && action(licon.Checkmark, i18n.site.makeMainLine, () => ctrl.promote(path, true)),
-      path && ctrl.study && studyView.contextMenu(ctrl.study, path, node),
+    canPromote &&
+      moveContextAction(licon.UpTriangle, i18n.site.promoteVariation, () => ctrl.promote(path, false)),
+    !onMainline && moveContextAction(licon.Checkmark, i18n.site.makeMainLine, () => ctrl.promote(path, true)),
+    path && ctrl.study && studyView.contextMenu(ctrl.study, path, node),
 
-      path &&
-        onMainline &&
-        action(licon.InternalArrow, i18n.site.forceVariation, () => ctrl.forceVariation(path, true)),
+    path &&
+      onMainline &&
+      moveContextAction(licon.InternalArrow, i18n.site.forceVariation, () => ctrl.forceVariation(path, true)),
 
-      action(
-        licon.Clipboard,
-        onMainline ? i18n.site.copyMainLinePgn : i18n.site.copyVariationPgn,
-        () =>
-          navigator.clipboard.writeText(
-            renderNodesPgn(ctrl.data.game, ctrl.tree.getNodeList(path), !onMainline),
-          ),
-        () => ctrl.pendingCopy({ eventPath: path, withVariations: !onMainline }),
-        () => ctrl.pendingCopy(null),
-      ),
-
-      path &&
-        action(
-          licon.Trash,
-          i18n.site.deleteFromHere,
-          () => ctrl.deleteNode(path),
-          () => ctrl.pendingDeletionPath(path),
-          () => ctrl.pendingDeletionPath(null),
+    moveContextAction(
+      licon.Clipboard,
+      onMainline ? i18n.site.copyMainLinePgn : i18n.site.copyVariationPgn,
+      () =>
+        navigator.clipboard.writeText(
+          renderNodesPgn(ctrl.data.game, ctrl.tree.getNodeList(path), !onMainline),
         ),
-    ],
-  );
+      () => ctrl.pendingCopy({ eventPath: path, withVariations: !onMainline }),
+      () => ctrl.pendingCopy(null),
+    ),
+
+    path &&
+      moveContextAction(
+        licon.Trash,
+        i18n.site.deleteFromHere,
+        () => ctrl.deleteNode(path),
+        () => ctrl.pendingDeletionPath(path),
+        () => ctrl.pendingDeletionPath(null),
+      ),
+  ];
 }

@@ -19,23 +19,9 @@
     margin-top: $block-gap;
   }
 
-  &__fen {
-    .copyable {
-      min-width: 0;
-    }
-
-    button {
-      flex: 0 0 auto;
-    }
-
-    [role='alert'] {
-      color: $c-bad;
-      margin: 0.4em 0 0;
-
-      &:empty {
-        display: none;
-      }
-    }
+  .copyables .hex-analysis__copy-pgn {
+    visibility: visible;
+    opacity: 1;
   }
 
   &__engine {
