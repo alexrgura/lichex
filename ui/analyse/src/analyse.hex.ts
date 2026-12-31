@@ -11,6 +11,7 @@ import {
 } from 'lib/hexBoard/game';
 import { mountHexPromotion, promotionPreview } from 'lib/hexBoard/promotion';
 import { licon } from 'lib/licon';
+import { promoteLine } from 'lib/tree/ops';
 import type { TreeNodeLite } from 'lib/tree/types';
 import { bind, dataIcon, hl, mountApp, onInsert } from 'lib/view';
 import { json, jsonHeader, xhrHeader, url } from 'lib/xhr';
@@ -387,9 +388,22 @@ function setup(root: HTMLElement): void {
 
   function showContextMenu(event: MouseEvent, node?: AnalysisNode) {
     if (!node?.parent || busy) return;
-    let main = true;
-    for (let child = node; child.parent; child = child.parent)
-      if (child.parent.children[0] !== child) main = false;
+    const path: AnalysisNode[] = [];
+    let branchParent: AnalysisNode | undefined;
+    for (let child: AnalysisNode | undefined = node; child; child = child.parent) {
+      path.push(child);
+      if (child.parent && child.parent.children[0] !== child) branchParent = child.parent;
+    }
+    path.reverse();
+    const main = !branchParent;
+    let canPromote = !main;
+    for (let child = branchParent?.children[1]; canPromote && child; child = child.children[0]) {
+      if (child === node) canPromote = false;
+    }
+    const promote = (toMainline: boolean) => {
+      promoteLine(path, toMainline);
+      void select(node);
+    };
     const highlight = (type: 'copy' | 'delete', path?: string) => {
       if (type === 'copy') pendingCopy = path;
       else pendingDeletion = path;
@@ -400,16 +414,8 @@ function setup(root: HTMLElement): void {
         event,
         [
           hl('p.title', node.san),
-          !main &&
-            moveContextAction(licon.Checkmark, i18n.site.makeMainLine, () => {
-              for (let child = node; child.parent; child = child.parent) {
-                const parent: AnalysisNode = child.parent;
-                parent.children = [child, ...parent.children.filter(sibling => sibling !== child)];
-                parent.preferred = child;
-              }
-              redrawControls();
-              redrawInputs();
-            }),
+          canPromote && moveContextAction(licon.UpTriangle, i18n.site.promoteVariation, () => promote(false)),
+          !main && moveContextAction(licon.Checkmark, i18n.site.makeMainLine, () => promote(true)),
           moveContextAction(
             licon.Clipboard,
             main ? i18n.site.copyMainLinePgn : i18n.site.copyVariationPgn,

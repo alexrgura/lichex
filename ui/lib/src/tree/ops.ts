@@ -51,6 +51,24 @@ export function removeChild<T extends TreeNodeBase>(parent: T, id: string): void
   parent.children = parent.children?.filter(n => n.id !== id);
 }
 
+export function promoteLine<T extends { id: string; children: T[]; forceVariation?: boolean }>(
+  nodes: T[],
+  toMainline: boolean,
+): void {
+  for (let i = nodes.length - 2; i >= 0; i--) {
+    const node = nodes[i + 1];
+    const parent = nodes[i];
+    if (parent.children[0].id !== node.id) {
+      parent.children = parent.children.filter(child => child.id !== node.id);
+      parent.children.unshift(node);
+      if (!toMainline) break;
+    } else if (node.forceVariation) {
+      node.forceVariation = false;
+      if (!toMainline) break;
+    }
+  }
+}
+
 export function countChildrenAndComments<T extends TreeNodeBase>(
   node: T,
 ): {
