@@ -37,6 +37,12 @@ final class AuthUi(helpers: Helpers):
       lila.web.ui.bits.logo
     )
 
+  private def lichessSignIn =
+    postForm(cls := "form3", action := routes.Auth.lichessSignIn)(
+      submitButton(cls := "button button-metal")("Continue with Lichess"),
+      p("Continuing creates a Lichex account if needed and accepts the ", a(href := routes.Cms.tos)("terms of service"), ".")
+    )
+
   def login(form: Form[?], isRememberMe: Boolean = true)(using
       TurnstilePublicConfig,
       Option[ValidReferrer]
@@ -51,6 +57,7 @@ final class AuthUi(helpers: Helpers):
         main(cls := "auth auth-login box box-pad")(
           logoOrConnection,
           authTabs("login"),
+          lichessSignIn,
           postForm(
             cls := "form3",
             action := addReferrer(routes.Auth.authenticate.url)
@@ -131,6 +138,7 @@ final class AuthUi(helpers: Helpers):
         )(
           logoOrConnection,
           authTabs("signup"),
+          lichessSignIn,
           postForm(
             id := "signup-form",
             cls := "form3",

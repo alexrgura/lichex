@@ -3,6 +3,10 @@ package controllers
 import play.api.data.Form
 import play.api.libs.json.*
 import play.api.mvc.*
+import play.api.libs.ws.StandaloneWSClient
+import play.api.libs.ws.DefaultBodyWritables.*
+import play.api.libs.ws.JsonBodyReadables.*
+import scala.concurrent.duration.*
 import scalalib.net.Bearer
 
 import lila.app.{ *, given }
@@ -17,7 +21,7 @@ import lila.memo.RateLimit
 import lila.security.SecurityForm.{ MagicLink, PasswordReset }
 import lila.security.{ EmailConfirm, FingerPrint, IsPwned, Signup }
 
-final class Auth(env: Env, accountC: => Account) extends LilaController(env):
+final class Auth(env: Env, accountC: => Account)(using ws: StandaloneWSClient) extends LilaController(env):
 
   import env.security.{ api, forms }
   def logger = lila.security.loggerAuth
@@ -78,6 +82,88 @@ final class Auth(env: Env, accountC: => Account) extends LilaController(env):
       if HTTPRequest.isXhr(ctx.req)
       then Ok(s"ok:${routes.Auth.checkYourEmail}")
       else BadRequest.async(accountC.renderCheckYourEmail)
+
+  private val lichessSignInLimit = RateLimit[lila.core.net.IpAddress](15, 10.minutes, "auth.lichess")(using env.net.rateLimit)
+  private val lichessOAuthCookie = "lichex_oauth"
+  private val lichessClientId = "lichex.org"
+  private val lichessFlows = com.github.benmanes.caffeine.cache.Caffeine
+    .newBuilder()
+    .maximumSize(4096)
+    .expireAfterWrite(java.time.Duration.ofMinutes(10))
+    .build[String, String]()
+
+  private def lichessCallbackUrl = s"${env.baseUrl}${routes.Auth.lichessCallback.url}"
+
+  def lichessSignIn = OpenBody:
+    NoTor:
+      Firewall:
+        lichessSignInLimit(HTTPRequest.ipAddress(ctx.req), rateLimited):
+          if ctx.isAuth then fuccess(Redirect(routes.Lobby.home))
+          else
+            val state = scalalib.SecureRandom.nextString(48)
+            val verifier = scalalib.SecureRandom.nextString(64)
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+              .digest(verifier.getBytes(java.nio.charset.StandardCharsets.US_ASCII))
+            val challenge = java.util.Base64.getUrlEncoder.withoutPadding.encodeToString(digest)
+            lichessFlows.put(state, verifier)
+            fuccess(Redirect("https://lichess.org/oauth", Map(
+              "response_type" -> Seq("code"),
+              "client_id" -> Seq(lichessClientId),
+              "redirect_uri" -> Seq(lichessCallbackUrl),
+              "state" -> Seq(state),
+              "code_challenge" -> Seq(challenge),
+              "code_challenge_method" -> Seq("S256")
+            )).withCookies(env.security.lilaCookie.cookie(lichessOAuthCookie, state, 600.some, true.some)).noCache)
+
+  def lichessCallback = Open:
+    val flow = for
+      state <- get("state").filter(_.length == 48)
+      cookie <- ctx.req.cookies.get(lichessOAuthCookie).filter(_.value == state)
+      verifier <- Option(lichessFlows.asMap.remove(cookie.value))
+      code <- get("code").filter(_.length <= 512)
+      if !ctx.isAuth
+    yield (verifier, code)
+    val response = flow match
+      case None => fuccess(BadRequest("Lichess sign-in expired or was canceled. Start again from the sign-in page."))
+      case Some((verifier, code)) =>
+        (for
+          tokenResponse <- ws.url("https://lichess.org/api/token").withRequestTimeout(10.seconds)
+            .withFollowRedirects(false)
+            .post(Map(
+              "grant_type" -> Seq("authorization_code"),
+              "client_id" -> Seq(lichessClientId),
+              "redirect_uri" -> Seq(lichessCallbackUrl),
+              "code" -> Seq(code),
+              "code_verifier" -> Seq(verifier)
+            ))
+          token <- (tokenResponse.status == 200).option(tokenResponse.body[JsValue])
+            .flatMap(js => (js \ "access_token").asOpt[String]).fold(fufail[String]("OAuth token exchange failed"))(fuccess)
+          request = ws.url("https://lichess.org/api/account").withRequestTimeout(10.seconds)
+            .withFollowRedirects(false).withHttpHeaders("Authorization" -> s"Bearer $token")
+          profile <- request.get().andThen { case _ =>
+            ws.url("https://lichess.org/api/token").withRequestTimeout(10.seconds)
+              .withFollowRedirects(false).withHttpHeaders("Authorization" -> s"Bearer $token").delete()
+            ()
+          }
+          name <- (profile.status == 200).option(profile.body[JsValue]).flatMap { account =>
+            for
+              username <- (account \ "username").asOpt[String].filter(UserName.historicalRegex.matches)
+              id <- (account \ "id").asOpt[String].filter(id => id != "lichess" && UserName(username).id.noGhost && id == UserName(username).id.value)
+            yield UserName(username)
+          }.fold(fufail[UserName]("OAuth profile lookup failed"))(fuccess)
+          user <- env.user.repo.signInWithLichess(name, ctx.blind)
+          result <- user match
+            case Some(u) if u.enabled.yes =>
+              authenticateUser(u, IsPwned.No, remember = false, Redirect(routes.Lobby.home).some)
+            case _ =>
+              fuccess(Conflict("This Lichess username is already reserved on Lichex. Sign in using your existing Lichex account."))
+        yield result).recover { case scala.util.control.NonFatal(_) =>
+          BadGateway("Lichess sign-in could not be completed. Please start again from the sign-in page.")
+        }
+    response.map(_.discardingCookies(DiscardingCookie(
+      lichessOAuthCookie,
+      domain = env.net.domain.value.split(":").head.some
+    )).noCache.withHeaders("Referrer-Policy" -> "no-referrer"))
 
   def login = Open(serveLogin)
   def loginLang = LangPage(routes.Auth.login)(serveLogin)

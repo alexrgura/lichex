@@ -231,9 +231,17 @@ final class UserRepo(c: Coll)(using Executor) extends lila.core.user.UserRepo(c)
       kid: KidMode = KidMode.No
   ): Fu[Option[User]] =
     existsPri(name).not.flatMapz:
-      val doc = newUser(name, passwordHash, email, blind, mustConfirmEmail, lang, kid) ++
+      val doc = newUser(name, passwordHash, email.some, blind, mustConfirmEmail, lang, kid) ++
         ("len" -> BSONInteger(name.value.length))
       coll.insert.one(doc) >> byId(name.id)
+
+  def signInWithLichess(name: UserName, blind: Boolean): Fu[Option[User]] =
+    val linked = bid(name.id) ++ bdoc("lichessOAuth" -> true)
+    val doc = newUser(name, HashedPassword(Array.empty), none, blind, false, none, KidMode.No) ++
+      bdoc("len" -> name.value.length, "lichessOAuth" -> true)
+    // The unique local user ID reserves the name without linking pre-existing accounts.
+    coll.update.one(bid(name.id), bdoc("$setOnInsert" -> doc), upsert = true) >>
+      coll.find(linked).one[User]
 
   def existsPri[U: UserIdOf](u: U): Fu[Boolean] = coll.exists(bid(u.id))
   def existsSec[U: UserIdOf](u: U): Fu[Boolean] = coll.secondary.exists(bid(u.id))
@@ -569,13 +577,13 @@ final class UserRepo(c: Coll)(using Executor) extends lila.core.user.UserRepo(c)
   private def newUser(
       name: UserName,
       passwordHash: HashedPassword,
-      email: EmailAddress,
+      email: Option[EmailAddress],
       blind: Boolean,
       mustConfirmEmail: Boolean,
       lang: Option[LangTag],
       kid: KidMode
   ) =
-    val normalizedEmail = email.normalize
+    val normalizedEmail = email.map(_.normalize)
     val now = nowInstant
     bdoc(
       F.id -> name.id,
@@ -590,7 +598,7 @@ final class UserRepo(c: Coll)(using Executor) extends lila.core.user.UserRepo(c)
       F.playTime -> PlayTime(0, 0, none),
       F.lang -> lang
     ) ++ {
-      (email.value != normalizedEmail.value).so(bdoc(F.verbatimEmail -> email))
+      email.filter(e => !normalizedEmail.contains(e)).so(e => bdoc(F.verbatimEmail -> e))
     } ++ {
       blind.so(bdoc(F.blind -> true))
     } ++

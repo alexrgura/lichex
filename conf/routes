@@ -576,6 +576,8 @@ GET   /$lang<\w\w\w?>/video/:id              controllers.Video.showLang(lang: La
 POST  /translation/select              controllers.I18n.select
 
 # Authentication
+POST  /auth/lichess                    controllers.Auth.lichessSignIn
+GET   /auth/lichess/callback           controllers.Auth.lichessCallback
 GET   /login                           controllers.Auth.login
 POST  /login                           controllers.Auth.authenticate
 POST  /login/class                     controllers.Auth.clasLogin
