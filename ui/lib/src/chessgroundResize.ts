@@ -13,7 +13,7 @@ export const dispatchChessgroundResize = (): boolean =>
   document.body.dispatchEvent(new Event('chessground.resize'));
 
 export default function resizeHandle(
-  els: Elements,
+  els: Pick<Elements, 'container'>,
   pref: ShowResizeHandle,
   ply: number,
   visible?: Visible,

@@ -125,7 +125,7 @@ export interface SetupStore {
 }
 
 export interface ForceSetupOptions {
-  variant?: VariantKey;
+  variant?: SetupVariant;
   fen?: FEN;
   timeMode?: TimeMode;
   time?: number;

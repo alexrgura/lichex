@@ -32,6 +32,7 @@ import {
 } from 'lib/view';
 import { json as xhrJson, text as xhrText } from 'lib/xhr';
 
+import type { HexEditor } from '../analyse.hexEditor';
 import type AnalyseCtrl from '../ctrl';
 import type { StudySocketSend } from '../socket';
 import type {
@@ -70,7 +71,7 @@ export class StudyChapterNewForm {
   private dialog?: Dialog<StudyChapterNewForm>;
   initial = toggle(false);
   tab = storedProp<ChapterTab>('analyse.study.form.tab', 'init', str => str as ChapterTab);
-  editor: LichessEditor | null = null;
+  editor: LichessEditor | HexEditor | null = null;
   editorFen: Prop<FEN | null> = prop(null);
   private typedFen?: FEN;
   isDefaultName = toggle(true);
@@ -105,7 +106,7 @@ export class StudyChapterNewForm {
 
   // an untouched starting position is replaced by the starting position of the new variant
   setEditorVariant = (from: ChapterVariant, to: ChapterVariant) => {
-    if (!this.editor || from === 'glinski' || to === 'glinski') return;
+    if (!this.editor || !('setVariant' in this.editor) || from === 'glinski' || to === 'glinski') return;
     const isStart = boardFen(this.editor.getFen()) === boardFen(startFen(from));
     this.editor.setVariant(to);
     if (isStart && from !== to) this.editor.setFen(startFen(to));
@@ -176,7 +177,6 @@ export class StudyChapterNewForm {
     this.isDefaultName(true);
     this.typedFen = undefined;
     this.setVariant(this.currentChapter().setup.variant.key);
-    if (this.selectedVariant() === 'glinski' && this.tab() === 'edit') this.setTab('init');
     this.chess960Position(518);
     const study = this.root.study!;
     const makeTab = (key: ChapterTab, name: string, title: string) => {
@@ -214,7 +214,11 @@ export class StudyChapterNewForm {
       show: true,
       ctx: this,
       modal: true,
-      onClose: () => (this.dialog = undefined),
+      onClose: () => {
+        this.editor?.close();
+        this.editor = null;
+        this.dialog = undefined;
+      },
       render: (_, dlg) => [
         this.tab() !== 'edit' &&
           h2([
@@ -264,9 +268,7 @@ export class StudyChapterNewForm {
             ]),
             div('.tabs-horiz', { role: 'tablist', key: this.tab() }, [
               makeTab('init', i18n.study.empty, i18n.study.startFromInitialPosition),
-              ...(this.selectedVariant() === 'glinski'
-                ? []
-                : [makeTab('edit', i18n.study.editor, i18n.study.startFromCustomPosition)]),
+              makeTab('edit', i18n.study.editor, i18n.study.startFromCustomPosition),
               makeTab('game', 'URL', i18n.study.loadAGameByUrl),
               makeTab('fen', 'FEN', i18n.study.loadAPositionFromFen),
               makeTab('pgn', 'PGN', i18n.study.loadAGameFromPgn),
@@ -275,28 +277,69 @@ export class StudyChapterNewForm {
               div(
                 '.board-editor-wrap',
                 {
+                  key: this.selectedVariant() === 'glinski' ? 'hex-editor' : 'square-editor',
                   class: {
                     is2d: document.getElementById('main-wrap')?.classList.contains('is2d') ?? false,
                     is3d: document.getElementById('main-wrap')?.classList.contains('is3d') ?? false,
                   },
                   hook: {
                     insert(vnode) {
-                      xhrJson('/editor.json').then(async data => {
-                        data.el = vnode.elm;
-                        data.fen =
-                          dlg.ctx.typedFen ?? (dlg.ctx.root.isGlinski ? undefined : dlg.ctx.root.node.fen);
-                        data.embed = true;
-                        data.options = {
-                          inlineCastling: true,
-                          orientation: dlg.ctx.orientation === 'black' ? 'black' : 'white',
-                          onChange: dlg.ctx.editorFen,
-                          coordinates: true,
-                          bindHotkeys: false,
-                        };
-                        dlg.ctx.editor = await site.asset.loadEsm<LichessEditor>('editor', { init: data });
-                        dlg.ctx.editorFen(dlg.ctx.editor.getFen());
-                        dlg.ctx.setEditorVariant(currentChapter.setup.variant.key, dlg.ctx.selectedVariant());
-                      });
+                      const host = vnode.elm as HTMLElement;
+                      const orientation = dlg.ctx.orientation === 'black' ? 'black' : 'white';
+                      const initial =
+                        dlg.ctx.typedFen ??
+                        ((dlg.ctx.selectedVariant() === 'glinski') === dlg.ctx.root.isGlinski
+                          ? dlg.ctx.root.node.fen
+                          : undefined);
+                      dlg.ctx.editorFen(null);
+                      if (dlg.ctx.selectedVariant() === 'glinski') {
+                        xhrJson(
+                          '/hex/editor.json?' +
+                            new URLSearchParams({ ...(initial ? { fen: initial } : {}), color: orientation }),
+                        ).then(async data => {
+                          if (!host.isConnected) return;
+                          const target = document.createElement('div');
+                          host.replaceChildren(target);
+                          const editor = await site.asset.loadEsm<HexEditor>('analyse.hexEditor', {
+                            init: {
+                              ...data,
+                              el: target,
+                              embed: {
+                                onChange: (fen: FEN | null) => {
+                                  dlg.ctx.editorFen(fen);
+                                  dlg.redraw();
+                                },
+                              },
+                            },
+                          });
+                          if (host.isConnected) dlg.ctx.editor = editor;
+                          else editor.close();
+                        });
+                      } else
+                        xhrJson('/editor.json').then(async data => {
+                          data.el = host;
+                          data.fen = initial;
+                          data.embed = true;
+                          data.options = {
+                            inlineCastling: true,
+                            orientation,
+                            onChange: dlg.ctx.editorFen,
+                            coordinates: true,
+                            bindHotkeys: false,
+                          };
+                          const editor = await site.asset.loadEsm<LichessEditor>('editor', { init: data });
+                          if (!host.isConnected) return editor.close();
+                          dlg.ctx.editor = editor;
+                          dlg.ctx.editorFen(editor.getFen());
+                          const previous = dlg.ctx.root.isGlinski
+                            ? 'standard'
+                            : currentChapter.setup.variant.key;
+                          dlg.ctx.setEditorVariant(previous, dlg.ctx.selectedVariant());
+                        });
+                    },
+                    destroy() {
+                      dlg.ctx.editor?.close();
+                      dlg.ctx.editor = null;
                     },
                   },
                 },
@@ -348,17 +391,14 @@ export class StudyChapterNewForm {
                     });
                   }),
                 }),
-                ...(this.selectedVariant() === 'glinski'
-                  ? []
-                  : [
-                      button(
-                        '.button-link.preview-in-editor',
-                        {
-                          hook: bind('click', () => this.tab('edit'), this.redraw),
-                        },
-                        [icon(licon.Eye)('.text'), i18n.study.editor],
-                      ),
-                    ]),
+                button(
+                  '.button-link.preview-in-editor',
+                  {
+                    type: 'button',
+                    hook: bind('click', () => this.setTab('edit'), this.redraw),
+                  },
+                  [icon(licon.Eye)('.text'), i18n.study.editor],
+                ),
               ]),
             this.tab() === 'pgn' &&
               div('.form-group', [
@@ -410,7 +450,6 @@ export class StudyChapterNewForm {
                       this.setEditorVariant(this.selectedVariant(), v);
                       this.setVariant(v);
                       this.typedFen = undefined;
-                      if (v === 'glinski' && this.tab() === 'edit') this.setTab('init');
                       if (v === 'racingKings') this.editor?.setOrientation('white');
                       if (v !== 'chess960') this.chess960Position(518);
                       this.redraw();
@@ -487,7 +526,17 @@ export class StudyChapterNewForm {
                 ),
               ],
             ),
-            div('.form-actions.single', [button('.button', { type: 'submit' }, i18n.study.createChapter)]),
+            div('.form-actions.single', [
+              button(
+                '.button',
+                {
+                  type: 'submit',
+                  disabled:
+                    this.tab() === 'edit' && this.selectedVariant() === 'glinski' && !this.editorFen(),
+                },
+                i18n.study.createChapter,
+              ),
+            ]),
           ],
         ),
       ],

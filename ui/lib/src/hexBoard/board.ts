@@ -26,10 +26,12 @@ export interface BoardOptions {
   guides?: readonly CoordinateGuide[];
   trackModifiers?: boolean;
   draggable?: boolean;
+  onDropOff?: (from: CellKey) => void;
   onCancelPremove?: () => void;
   isPromotion?: (move: Move) => boolean;
   onMove: (move: Move, ctrlKey: boolean) => void;
   onSelect?: (key: CellKey) => void;
+  onSecondarySelect?: (key: CellKey) => boolean;
 }
 
 const radius = 5;
@@ -44,7 +46,9 @@ export const contains = ({ q, r }: Cell): boolean =>
 
 export const cells: readonly Cell[] = Array.from({ length: 11 }, (_, q) =>
   Array.from({ length: 11 }, (_, r) => ({ q: q - radius, r: r - radius })),
-).flat().filter(contains);
+)
+  .flat()
+  .filter(contains);
 
 const firstQ = (r: number) => Math.max(-radius, -radius - r);
 const rankOf = ({ q, r }: Cell) => q - firstQ(r) + 1;
@@ -61,8 +65,8 @@ export function project({ q, r }: Cell, orientation: Color): { x: number; y: num
 
 export function cellAt(x: number, y: number, orientation: Color): Cell | undefined {
   const sign = orientation === 'white' ? 1 : -1;
-  const fractionalR = x * sign / (size * 1.5);
-  const fractionalQ = -y * sign / width - fractionalR / 2;
+  const fractionalR = (x * sign) / (size * 1.5);
+  const fractionalQ = (-y * sign) / width - fractionalR / 2;
   const fractionalS = -fractionalQ - fractionalR;
   let q = Math.round(fractionalQ);
   let r = Math.round(fractionalR);
@@ -77,7 +81,7 @@ export function cellAt(x: number, y: number, orientation: Color): Cell | undefin
 }
 
 const corners = Array.from({ length: 6 }, (_, i) => {
-  const angle = (i * 60) * Math.PI / 180;
+  const angle = (i * 60 * Math.PI) / 180;
   return `${size * Math.cos(angle)},${size * Math.sin(angle)}`;
 }).join(' ');
 
@@ -96,7 +100,11 @@ type DrawingGesture = { pointer: number; from: CellKey; to?: CellKey; color: str
 // The button mask can still identify a primary press when macOS reports its button as secondary.
 const primaryPointer = (event: PointerEvent) => event.button === 0 || event.buttons === 1;
 
-function pointerCell(board: SVGSVGElement, event: MouseEvent, orientation: Color): CellKey | undefined {
+function pointerCell(
+  board: SVGSVGElement,
+  event: Pick<MouseEvent, 'clientX' | 'clientY'>,
+  orientation: Color,
+): CellKey | undefined {
   const transform = board.getScreenCTM();
   if (!transform) return;
   const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(transform.inverse());
@@ -149,7 +157,7 @@ function mountDrawing(board: SVGSVGElement, orientation: () => Color) {
 
   board.addEventListener('contextmenu', event => event.preventDefault());
   board.addEventListener('pointerdown', event => {
-    if (event.pointerType !== 'mouse' || (event.button !== 2 || primaryPointer(event))) return;
+    if (event.pointerType !== 'mouse' || event.button !== 2 || primaryPointer(event)) return;
     const from = keyAt(event);
     if (!from) return;
     event.preventDefault();
@@ -249,6 +257,7 @@ const keyboardDirections: Record<string, Cell> = {
 export interface HexBoard {
   setPosition: (next: Position) => void;
   setOrientation: (next: Color) => void;
+  keyAt: (point: { clientX: number; clientY: number }) => CellKey | undefined;
   destroy: () => void;
 }
 
@@ -294,15 +303,27 @@ export function mountHexBoard(host: HTMLElement, initial: Position, options: Boa
       const piece = position.pieces.get(key);
       const isDestination = !!destinations && destinations.has(key);
       const label = piece ? `${piece.color} ${piece.role}` : 'empty';
-      group.setAttribute('aria-label', `${options.cellLabel?.(key) ?? glinskiCoordinate(key)}: ${label}${isDestination ? (position.premoveDestinations ? ', premove destination' : ', legal destination') : ''}`);
+      group.setAttribute(
+        'aria-label',
+        `${options.cellLabel?.(key) ?? glinskiCoordinate(key)}: ${label}${isDestination ? (position.premoveDestinations ? ', premove destination' : ', legal destination') : ''}`,
+      );
       group.setAttribute('aria-pressed', String(selected === key));
       group.classList.toggle('hex-board__target', position.target === key);
       group.classList.toggle('hex-board__check', position.check === key);
       group.classList.toggle('hex-board__selected', selected === key);
       group.classList.toggle('hex-board__destination', isDestination);
-      group.classList.toggle('hex-board__premove-destination', isDestination && !!position.premoveDestinations);
-      group.classList.toggle('hex-board__premove', position.premove?.from === key || position.premove?.to === key);
-      group.classList.toggle('hex-board__last', position.lastMove?.from === key || position.lastMove?.to === key);
+      group.classList.toggle(
+        'hex-board__premove-destination',
+        isDestination && !!position.premoveDestinations,
+      );
+      group.classList.toggle(
+        'hex-board__premove',
+        position.premove?.from === key || position.premove?.to === key,
+      );
+      group.classList.toggle(
+        'hex-board__last',
+        position.lastMove?.from === key || position.lastMove?.to === key,
+      );
       if (piece) {
         image.setAttribute('href', options.pieceUrl(piece));
         image.removeAttribute('visibility');
@@ -322,14 +343,17 @@ export function mountHexBoard(host: HTMLElement, initial: Position, options: Boa
       options.onMove({ from, to: key }, ctrlKey || selectedWithControl);
       selectedWithControl = false;
     } else {
-      selected = selected !== key && position.pieces.has(key) && position.destinations.has(key) ? key : undefined;
+      selected =
+        selected !== key && position.pieces.has(key) && position.destinations.has(key) ? key : undefined;
       selectedWithControl = !!selected && ctrlKey;
       render();
       if (!selected) options.onCancelPremove?.();
     }
   }
 
-  let drag: { pointer: number; from: CellKey; x: number; y: number; ctrlKey: boolean; started: boolean } | undefined;
+  let drag:
+    | { pointer: number; from: CellKey; x: number; y: number; ctrlKey: boolean; started: boolean }
+    | undefined;
   let suppressClick = false;
   const ghost = svg('image');
   ghost.classList.add('hex-board__drag-ghost');
@@ -392,15 +416,20 @@ export function mountHexBoard(host: HTMLElement, initial: Position, options: Boa
       const to = pointerCell(board, event, orientation);
       if (to && position.destinations.get(from)?.has(to))
         options.onMove({ from, to }, ctrlKey || event.ctrlKey || controlDown);
+      else if (!to && options.onDropOff) options.onDropOff(from);
       else options.onCancelPremove?.();
     });
     board.addEventListener('pointercancel', stopDrag);
     board.addEventListener('lostpointercapture', stopDrag);
-    board.addEventListener('click', event => {
-      if (!suppressClick) return;
-      suppressClick = false;
-      event.stopPropagation();
-    }, true);
+    board.addEventListener(
+      'click',
+      event => {
+        if (!suppressClick) return;
+        suppressClick = false;
+        event.stopPropagation();
+      },
+      true,
+    );
   }
 
   for (const cell of cells) {
@@ -411,7 +440,7 @@ export function mountHexBoard(host: HTMLElement, initial: Position, options: Boa
     group.dataset.cell = key;
     const tile = svg('polygon');
     tile.setAttribute('points', corners);
-    tile.classList.add('hex-board__tile', `hex-board__tone-${((cell.q - cell.r) % 3 + 3) % 3}`);
+    tile.classList.add('hex-board__tile', `hex-board__tone-${(((cell.q - cell.r) % 3) + 3) % 3}`);
     const image = svg('image');
     const annotated = coordinateMode === 'all';
     image.setAttribute('x', annotated ? '-17' : '-19');
@@ -467,6 +496,11 @@ export function mountHexBoard(host: HTMLElement, initial: Position, options: Boa
     const tile = (event.target as Element).closest<SVGGElement>('[data-cell]');
     const key = (tile?.dataset.cell as CellKey | undefined) ?? pointerCell(board, event, orientation);
     if (!key || primaryPress?.handled) return;
+    if (!event.ctrlKey && options.onSecondarySelect?.(key)) {
+      event.preventDefault();
+      drawing.clear();
+      return;
+    }
     const primaryControl = primaryPress?.key === key && primaryPress.ctrlKey;
 
     // Some macOS browsers deliver Control-click entirely as a secondary gesture.
@@ -512,6 +546,7 @@ export function mountHexBoard(host: HTMLElement, initial: Position, options: Boa
   render();
 
   return {
+    keyAt: point => pointerCell(board, point, orientation),
     setPosition(next: Position) {
       stopDrag();
       position = next;

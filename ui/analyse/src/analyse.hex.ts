@@ -19,6 +19,7 @@ import { parseHexPgn, renderHexPgn } from './hexPgn';
 import {
   hexAnalysisHeaders as analysisHeaders,
   loadHexPosition,
+  searchLecot,
   type HexAnalysisPosition as AnalysisPosition,
 } from './hexPosition';
 import { HexZero } from './hexZero';
@@ -34,7 +35,6 @@ import {
   renderHexEngine,
   type HexEngineId,
   type HexEvaluation,
-  type LecotEvaluation,
 } from './view/hexEngine';
 import { renderAnalysisMoveList } from './view/moveList';
 
@@ -63,16 +63,6 @@ function sameMove(a: RecordedMove | undefined, b: RecordedMove): boolean {
 
 const loadPosition = (node: AnalysisNode, fen?: string, move?: RecordedMove) =>
   loadHexPosition(fen, lineTo(node), move);
-
-async function searchLecot(fen: string, { depth, seconds }: SearchOptions): Promise<LecotEvaluation> {
-  const response = await fetch('/hex/analysis/engine', {
-    method: 'POST',
-    headers: analysisHeaders,
-    body: JSON.stringify({ fen, depth, seconds }),
-  });
-  if (!response.ok) throw new Error((await response.text()) || 'Engine unavailable.');
-  return { ...(await response.json()), engine: 'lecot' };
-}
 
 function setup(root: HTMLElement): void {
   const start: AnalysisNode = { id: '', path: '', ply: 0, children: [] };

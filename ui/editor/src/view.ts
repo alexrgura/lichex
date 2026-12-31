@@ -14,12 +14,10 @@ import { licon, type LiconValue } from 'lib/licon';
 import {
   copyMeInput,
   dataIcon,
-  domDialog,
   enter,
   input,
   optgroup,
   label,
-  form,
   button,
   option,
   div,
@@ -32,6 +30,7 @@ import {
   type VNode,
   type MaybeVNode,
 } from 'lib/view';
+import { editorContinueDialog, editorStudyButton } from 'lib/view/editorActions';
 import { url as xhrUrl } from 'lib/xhr';
 
 import { fenToChess960Id, isValidPositionId } from './chess960';
@@ -58,23 +57,6 @@ function castleCheckBox(ctrl: EditorCtrl, id: CastlingToggle, notation: string, 
       label('.form-check__label', { for: inputId }),
     ]),
     label('.castling-label', { for: inputId }, notation),
-  ]);
-}
-
-function studyButton(ctrl: EditorCtrl, state: EditorState): VNode {
-  return form({ method: 'post', action: '/study/as' }, [
-    input('hidden')({ name: 'orientation', value: ctrl.bottomColor() }),
-    input('hidden')({ name: 'variant', value: lichessRules(ctrl.variant) }),
-    input('hidden')({ name: 'fen', value: state.legalFen || '' }),
-    button(
-      {
-        type: 'submit',
-        ...dataIcon(licon.StudyBoard),
-        disabled: !state.legalFen,
-        class: { button: true, 'button-empty': true, text: true, disabled: !state.legalFen },
-      },
-      i18n.site.toStudy,
-    ),
   ]);
 }
 
@@ -323,31 +305,16 @@ function controls(ctrl: EditorCtrl, state: EditorState): VNode {
                 on: {
                   click: () => {
                     if (state.playable)
-                      domDialog({
-                        closeButton: true,
-                        cash: $('.continue-with'),
-                        modal: true,
-                        easyClose: 'clickOutside',
-                        show: true,
-                      });
+                      editorContinueDialog(
+                        '/?fen=' + state.legalFen + '#friend',
+                        '/?fen=' + state.legalFen + '#ai',
+                      );
                   },
                 },
               },
               [span('.text', dataIcon(licon.Swords), i18n.site.continueFromHere)],
             ),
-            studyButton(ctrl, state),
-          ]),
-          div('.continue-with.none', [
-            a('/?fen=' + state.legalFen + '#ai')(
-              '.button',
-              { rel: 'nofollow' },
-              i18n.site.playAgainstComputer,
-            ),
-            a('/?fen=' + state.legalFen + '#friend')(
-              '.button',
-              { rel: 'nofollow' },
-              i18n.site.challengeAFriend,
-            ),
+            editorStudyButton(lichessRules(ctrl.variant), state.legalFen || undefined, ctrl.bottomColor()),
           ]),
         ]),
   ]);

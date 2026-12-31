@@ -120,7 +120,8 @@ export default class SetupController {
     // reassign with this.propWithApply in this function to avoid calling this.onPropChange
 
     // replace underscores with spaces in FEN
-    if (this.variant() === 'fromPosition') this.fen = this.propWithApply(this.fen().replace(/_/g, ' '));
+    if (this.variant() === 'fromPosition' || this.isHexPosition())
+      this.fen = this.propWithApply(this.fen().replace(/_/g, ' '));
 
     if (this.gameMode() === 'rated' && this.ratedModeDisabled()) {
       this.gameMode = this.propWithApply('casual');
@@ -223,6 +224,28 @@ export default class SetupController {
   validateFen = debounce(() => {
     const fen = this.fen();
     if (!fen) return;
+    if (this.isHexPosition()) {
+      xhr
+        .json<{ playable: boolean }>('/hex/editor/position', {
+          method: 'POST',
+          headers: { ...xhr.xhrHeader, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ fen }),
+        })
+        .then(
+          state => {
+            if (!this.isHexPosition() || this.fen() !== fen) return;
+            this.fenError = !state.playable;
+            this.lastValidFen = state.playable ? fen : '';
+            this.dialog?.redraw();
+          },
+          () => {
+            if (!this.isHexPosition() || this.fen() !== fen) return;
+            this.fenError = true;
+            this.dialog?.redraw();
+          },
+        );
+      return;
+    }
     xhr
       .text(
         xhr.url('/setup/validate-fen', {
@@ -247,7 +270,7 @@ export default class SetupController {
 
   hexAllowed = (): boolean =>
     !!this.root.opts.hexEnabled &&
-    !this.forced?.variant &&
+    (!this.forced?.variant || this.forced.variant === 'glinski') &&
     (this.gameType === 'hook' ||
       (this.gameType === 'friend' && !this.friendUser) ||
       (this.gameType === 'ai' && this.hexZeroLevels().length > 0));
@@ -313,7 +336,12 @@ export default class SetupController {
       color,
     });
 
-  validFen = () => this.variant() !== 'fromPosition' || (!this.fenError && !!this.fen());
+  isHexPosition = () => this.variant() === 'glinski' && !!this.forced?.fen;
+
+  validFen = () =>
+    this.isHexPosition()
+      ? !this.fenError && this.lastValidFen === this.fen()
+      : this.variant() !== 'fromPosition' || (!this.fenError && !!this.fen());
 
   valid = () =>
     this.validFen() && this.timeControl.valid(this.minimumTimeIfReal()) && this.validConstraints();
@@ -358,6 +386,7 @@ export default class SetupController {
           timed ? this.timeControl.increment() : 0,
           color,
           this.gameType === 'ai' ? this.aiLevel() : undefined,
+          this.isHexPosition() ? this.fen() : undefined,
         );
       } catch (_) {
         this.loading = false;

@@ -3,7 +3,6 @@ package views
 import play.api.libs.json.{ JsObject, Json }
 
 import lila.app.UiEnv.{ *, given }
-import lila.core.hex.{ Glinski, HexFen }
 import lila.rating.PerfType
 
 object hexRound:
@@ -131,27 +130,14 @@ object hexRound:
         )
 
 
-  def editor(state: HexFen.State, orientation: Color)(using Context) =
-    import Glinski.given
+  def editor(config: JsObject)(using Context) =
     Page(s"${trans.site.boardEditor.txt()} • ${PerfType.Glinski.trans}")
       .css("editor", "analyse.hex")
-      .js(PageModule("analyse.hexEditor", Json.obj(
-        "fen" -> state.fen,
-        "initial" -> Glinski.initial,
-        "position" -> state.position,
-        "color" -> orientation.name
-      )))
+      .js(PageModule("analyse.hexEditor", config))
+      .i18n(_.variant)
+      .csp(_.withWebAssembly)
       .flag(_.zoom):
-        main(id := "board-editor", cls := "hex-editor")(
-          st.nav(cls := "tabs-horiz")(
-            a(href := routes.Editor.index)(trans.variant.standard()),
-            a(href := "/hex/editor", cls := "active", attr("aria-current") := "page")(PerfType.Glinski.trans)
-          ),
-          div(cls := "board-editor")(
-            div(id := "hex-editor-board", cls := "hex-study-board"),
-            div(id := "hex-editor-tools")
-          )
-        )
+        main(id := "board-editor")
 
   def analysis(
       gameId: Option[String],

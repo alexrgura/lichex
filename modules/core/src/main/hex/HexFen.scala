@@ -77,6 +77,17 @@ object HexFen:
   val initial = State(Glinski.initial, 0, 1)
 
   def read(fen: String): Option[State] =
+    readEditor(fen).filter: state =>
+      val position = state.position
+      List("white", "black").forall { color =>
+        val own = position.pieces.valuesIterator.filter(_.color == color).toList
+        own.length <= 18 && own.count(_.role == "king") == 1 && own.count(_.role == "pawn") <= 9
+      } && !position.pieces.exists { (key, piece) =>
+        piece.role == "pawn" && Cell.parse(key).exists(Glinski.promotes(_, piece.color))
+      } && !Glinski.inCheck(position, Glinski.opposite(position.turn))
+
+  // The editor can display incomplete positions while the players arrange pieces.
+  def readEditor(fen: String): Option[State] =
     Option.when(fen.length <= 256)(fen.trim.split("\\s+")).flatMap {
       case Array(placement, side, ep, halfmoves, fullmoves) =>
         for
@@ -84,16 +95,25 @@ object HexFen:
           half <- counter(halfmoves, 0)
           full <- counter(fullmoves, 1)
           pieces <- readPlacement(placement)
-          if List("white", "black").forall { color =>
-            val own = pieces.valuesIterator.filter(_.color == color).toList
-            own.length <= 18 && own.count(_.role == "king") == 1 && own.count(_.role == "pawn") <= 9
-          }
           enPassant <- readEnPassant(ep, turn, pieces)
-          position = Position(pieces, turn, enPassant = enPassant)
-          if !Glinski.inCheck(position, Glinski.opposite(turn))
-        yield State(position, half, full)
+        yield State(Position(pieces, turn, enPassant = enPassant), half, full)
       case _ => None
     }
+
+  def enPassantOptions(position: Position): List[String] =
+    val opponent = Glinski.opposite(position.turn)
+    val direction = Cell(if opponent == "white" then 1 else -1, 0)
+    position.pieces.iterator
+      .collect { case (key, Piece(`opponent`, "pawn")) => key }
+      .flatMap(Cell.parse)
+      .flatMap(cell => names.get((cell + direction * -1).key))
+      .filter: name =>
+        readEnPassant(name, position.turn, position.pieces).flatten.exists: ep =>
+          val withRight = position.copy(enPassant = Some(ep))
+          Glinski.destinations(withRight).exists: (from, dests) =>
+            position.pieces(from).role == "pawn" && dests.contains(ep.to)
+      .toList
+      .sorted
 
   def cell(name: String): Option[Cell] = squares.get(name)
 
@@ -141,9 +161,6 @@ object HexFen:
             board <- pieces
             file <- cells.filter(_.size == column.size)
             occupied = column.zip(file).collect { case (cell, Some(piece)) => cell -> piece }
-            if !occupied.exists { (cell, piece) =>
-              piece.role == "pawn" && Glinski.promotes(cell, piece.color)
-            }
           yield board ++ occupied.map { (cell, piece) => cell.key -> piece }
       }
 

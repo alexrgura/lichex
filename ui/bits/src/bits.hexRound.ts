@@ -4,26 +4,23 @@ import { h } from 'snabbdom';
 import { ChatCtrl } from 'lib/chat/chatCtrl';
 import type { ChatOpts } from 'lib/chat/interfaces';
 import { renderChat } from 'lib/chat/renderChat';
-import { autoQueenForPromotion } from 'lib/game/promotion';
-import { mountHexPromotion, promotionPreview } from 'lib/hexBoard/promotion';
+import type { StatusName } from 'lib/game';
 import { ClockCtrl } from 'lib/game/clock/clockCtrl';
 import { renderClock } from 'lib/game/clock/clockView';
+import { autoQueenForPromotion } from 'lib/game/promotion';
 import { makeFirstMoveExpiration } from 'lib/game/view/firstMoveExpiration';
 import { confirmRoundAction, roundAction, roundQuestion } from 'lib/game/view/roundAction';
-import { roundMoveRows, roundMovesTag, roundOpeningMessage, roundReplayTag, roundResult } from 'lib/game/view/roundMoves';
+import {
+  roundMoveRows,
+  roundMovesTag,
+  roundOpeningMessage,
+  roundReplayTag,
+  roundResult,
+} from 'lib/game/view/roundMoves';
 import { roundRematchButtons } from 'lib/game/view/roundRematch';
 import { statusOf } from 'lib/game/view/status';
-import type { StatusName } from 'lib/game';
-import { licon } from 'lib/licon';
-import notify from 'lib/notification';
-import { AutoQueen, ShowClockTenths } from 'lib/prefs';
-import { pubsub } from 'lib/pubsub';
-import { storage } from 'lib/storage';
-import { bind, hl, mountApp } from 'lib/view';
-import { profileUrl, ratingDiff, userLinkData } from 'lib/view/userLink';
-import { watchers, type Data as WatchersData } from 'lib/view/watchers';
-import { createHexChallenge, hexInviteKey, hexSeatKey } from 'lib/hexBoard/challenge';
 import { mountHexBoard, type CellKey, type Color, type Move, type Role } from 'lib/hexBoard/board';
+import { createHexChallenge, hexInviteKey, hexSeatKey } from 'lib/hexBoard/challenge';
 import {
   boardCoordinates,
   boardPosition,
@@ -33,8 +30,26 @@ import {
   type RecordedMove,
   type RoundPosition,
 } from 'lib/hexBoard/game';
+import { mountHexPromotion, promotionPreview } from 'lib/hexBoard/promotion';
+import { licon } from 'lib/licon';
+import notify from 'lib/notification';
+import { AutoQueen, ShowClockTenths } from 'lib/prefs';
+import { pubsub } from 'lib/pubsub';
+import { storage } from 'lib/storage';
+import { bind, hl, mountApp } from 'lib/view';
+import { profileUrl, ratingDiff, userLinkData } from 'lib/view/userLink';
+import { watchers, type Data as WatchersData } from 'lib/view/watchers';
 
-type GameStatus = 'waiting' | 'playing' | 'checkmate' | 'stalemate' | 'timeout' | 'resigned' | 'draw' | 'cancelled' | 'aborted';
+type GameStatus =
+  | 'waiting'
+  | 'playing'
+  | 'checkmate'
+  | 'stalemate'
+  | 'timeout'
+  | 'resigned'
+  | 'draw'
+  | 'cancelled'
+  | 'aborted';
 interface ClockState {
   initial: number;
   white: number;
@@ -48,6 +63,7 @@ interface ChatLine {
 }
 interface GameState {
   position: RoundPosition;
+  initialPly?: number;
   revision: number;
   rated?: boolean;
   ratings?: Record<Color, { rating: number; provisional: boolean; diff: number | null }> | null;
@@ -126,7 +142,10 @@ function setupCreate(button: HTMLButtonElement, status: HTMLElement): void {
   button.addEventListener('click', async () => {
     button.disabled = true;
     try {
-      const [minutes, increment] = document.querySelector<HTMLSelectElement>('#hex-time')!.value.split('+').map(Number);
+      const [minutes, increment] = document
+        .querySelector<HTMLSelectElement>('#hex-time')!
+        .value.split('+')
+        .map(Number);
       await createHexChallenge(minutes, increment, 'white');
     } catch {
       status.textContent = 'Could not create the game. Try again.';
@@ -195,7 +214,9 @@ function setupWaiting(id: string, status: HTMLElement, root: HTMLElement): void 
       if (!isHost) title.textContent = i18n.site.anonymous;
       status.textContent = isHost
         ? `Waiting for ${state.guest === 'white' ? 'White' : 'Black'} to join.`
-        : isGuest ? '' : 'Use the invitation link to join this challenge.';
+        : isGuest
+          ? ''
+          : 'Use the invitation link to join this challenge.';
     } catch {
       status.textContent = 'Reconnecting to the challenge…';
     } finally {
@@ -418,7 +439,8 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
                       () => void gameAction('abort'),
                       site.blindMode,
                     )
-                  : !state?.computer && !state?.rated &&
+                  : !state?.computer &&
+                    !state?.rated &&
                     roundAction(
                       'takeback-yes',
                       licon.Back,
@@ -455,9 +477,10 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
     view: () => {
       const moves = state?.moves ?? [];
       const result = state && gameResult(state);
-      const ply = replay?.ply ?? moves.length;
+      const initialPly = state?.initialPly ?? 0;
+      const ply = initialPly + (replay?.ply ?? moves.length);
       const rows = moves.map((move, index) => ({
-        ply: index + 1,
+        ply: initialPly + index + 1,
         san: moveNotation(move),
       }));
       const count = () => state?.moves.length ?? 0;
@@ -487,20 +510,33 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
           roundAction('flip', licon.Switch, i18n.site.flipBoard, () => true, flipBoard, site.blindMode),
         ]),
         state?.seat && state.status === 'playing' && !moves.length
-          ? roundOpeningMessage(state.seat)
+          ? roundOpeningMessage(state.seat, state.position.turn)
           : hl('div.col1-moves.hex-move-row', [
-          hl('span.hex-mobile-replay', [prev()]),
-          hl(roundMovesTag, {
-            attrs: { 'aria-label': 'Moves' },
-            hook: bind('click', event => {
-              const move = (event.target as HTMLElement).closest('aux8');
-              if (!move) return;
-              const index = Array.from(move.parentElement!.querySelectorAll('aux8')).indexOf(move);
-              if (index >= 0) void goTo(index + 1);
-            }),
-          }, [...roundMoveRows(rows, 1, ply, new Set()), result && roundResult(result.score, result.text)]),
-          hl('span.hex-mobile-replay', [next()]),
-        ]),
+              hl('span.hex-mobile-replay', [prev()]),
+              hl(
+                roundMovesTag,
+                {
+                  attrs: { 'aria-label': 'Moves' },
+                  hook: bind('click', event => {
+                    const move = (event.target as HTMLElement).closest('aux8');
+                    if (!move) return;
+                    const index = Array.from(move.parentElement!.querySelectorAll('aux8')).indexOf(move);
+                    const offset = index + 1 - (initialPly % 2);
+                    if (offset > 0) void goTo(offset);
+                  }),
+                },
+                [
+                  ...roundMoveRows(
+                    initialPly % 2 ? [null, ...rows] : rows,
+                    Math.floor(initialPly / 2) + 1,
+                    ply,
+                    new Set(),
+                  ),
+                  result && roundResult(result.score, result.text),
+                ],
+              ),
+              hl('span.hex-mobile-replay', [next()]),
+            ]),
       ]);
     },
   });
@@ -701,19 +737,28 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
       board.setOrientation(orientation);
     }
     const boardChanged =
-      !state || state.revision !== next.revision || state.status !== next.status ||
-      state.seat !== next.seat || !!state.premoves !== !!next.premoves;
+      !state ||
+      state.revision !== next.revision ||
+      state.status !== next.status ||
+      state.seat !== next.seat ||
+      !!state.premoves !== !!next.premoves;
     if (state && next.moves.length < state.moves.length) {
       replay = undefined;
       queuedPremove = undefined;
       ++replayRequest;
     }
-    if (state && next.takebackOffer && next.takebackOffer !== next.seat && next.takebackOffer !== state.takebackOffer)
+    if (
+      state &&
+      next.takebackOffer &&
+      next.takebackOffer !== next.seat &&
+      next.takebackOffer !== state.takebackOffer
+    )
       notify(i18n.site.yourOpponentProposesATakeback);
     const ratingsChanged = state?.ratings?.white?.diff !== next.ratings?.white?.diff;
     const takebackChanged = state?.takebackable !== next.takebackable;
     state = next;
-    firstMoveDeadline = next.firstMoveRemaining == null ? undefined : performance.now() + next.firstMoveRemaining;
+    firstMoveDeadline =
+      next.firstMoveRemaining == null ? undefined : performance.now() + next.firstMoveRemaining;
     redrawExpiration();
     updateClocks(next);
     const mode = document.querySelector<HTMLElement>('#hex-mode-label');
@@ -722,8 +767,12 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
 
     if (boardChanged) {
       const choices = next.premoves ?? next.destinations;
-      if (!premoveChoice || next.status !== 'playing' || !choices[premoveChoice.from]?.includes(premoveChoice.to) ||
-        !needsPromotion(next.position, premoveChoice)) {
+      if (
+        !premoveChoice ||
+        next.status !== 'playing' ||
+        !choices[premoveChoice.from]?.includes(premoveChoice.to) ||
+        !needsPromotion(next.position, premoveChoice)
+      ) {
         promotion.dismiss();
         premoveChoice = undefined;
       }
@@ -799,7 +848,8 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
           next.status === 'playing' &&
           next.destinations[move.from]?.includes(move.to) &&
           needsPromotion(next.position, move) === !!move.promotion
-        ) void sendMove(move, move.promotion);
+        )
+          void sendMove(move, move.promotion);
       }
       if (next.seat && next.status === 'playing' && next.computer?.color === next.position.turn)
         void playComputer(next.revision);
@@ -880,7 +930,9 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
     }
   }
 
-  async function gameAction(action: 'abort' | 'resign' | 'draw' | 'takeback-yes' | 'takeback-no'): Promise<void> {
+  async function gameAction(
+    action: 'abort' | 'resign' | 'draw' | 'takeback-yes' | 'takeback-no',
+  ): Promise<void> {
     if (!state || busy || !state.seat) return;
     busy = true;
     try {

@@ -86,11 +86,11 @@ export default class LobbyController {
       const friendUser = urlParams.get('user') ?? undefined;
       const variant = urlParams.get('variant');
 
-      if (variant) forceOptions.variant = variant as VariantKey;
+      if (variant) forceOptions.variant = variant === 'glinski' ? variant : (variant as VariantKey);
 
       if (locationHash !== 'hook' && urlParams.get('fen')) {
         forceOptions.fen = urlParams.get('fen')!;
-        forceOptions.variant = 'fromPosition';
+        if (variant !== 'glinski') forceOptions.variant = 'fromPosition';
       }
 
       let timeMode = urlParams.get('time');

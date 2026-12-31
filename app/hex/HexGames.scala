@@ -1,6 +1,6 @@
 package lila.app.hex
 
-import lila.core.hex.Glinski
+import lila.core.hex.{ Glinski, HexFen }
 
 import java.util.UUID
 
@@ -311,7 +311,8 @@ object HexGames:
       guest: String,
       joined: Boolean,
       clock: Option[Clock],
-      ai: Option[Int]
+      ai: Option[Int],
+      start: HexFen.State = HexFen.initial
   ) =
     val doc = bdoc(
       "_id" -> id,
@@ -322,7 +323,8 @@ object HexGames:
       "revision" -> 0,
       "createdAt" -> nowInstant,
       "historyIndexed" -> true,
-      "position" -> Json.stringify(Json.toJson(Glinski.initial))
+      "position" -> Json.stringify(Json.toJson(start.position)),
+      "initialFen" -> (start != HexFen.initial).option(start.fen)
     )
     val timed = clock.fold(doc)(c => doc ++ bdoc("clock" -> c.document))
     ai.fold(timed)(level => timed ++ bdoc("zeroLevel" -> level))

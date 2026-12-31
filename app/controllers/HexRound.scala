@@ -65,6 +65,8 @@ final class HexRound(env: Env) extends LilaController(env):
     case Route("GET", "/hex/correspondence") => correspondence
     case Route("GET", "/hex/rating") => rating
     case Route("GET", "/hex/editor") => editor
+    case Route("GET", "/hex/editor.json") => editorData
+    case Route("POST", "/hex/editor/position") => editorPosition
     case Route("GET", "/hex/analysis") => freeAnalysis
     case Route("POST", "/hex/analysis") => analysePosition
     case Route("POST", "/hex/analysis/import") => importAnalysis
@@ -115,9 +117,44 @@ final class HexRound(env: Env) extends LilaController(env):
           Ok.page(views.hexRound.waiting(id, clock))
       case None => fuccess(NotFound)
 
+  private def editorState(using Context) = get("fen").flatMap(HexFen.readEditor) | HexFen.initial
+
+  private def editorConfig(state: HexFen.State)(using Context) =
+    editorPositionJson(state) ++ Json.obj(
+      "initial" -> Glinski.initial,
+      "initialFen" -> HexFen.initial.fen,
+      "color" -> (getColor("color") | Color.white).name,
+      "engines" -> Json.obj("lecot" -> engine.available, "zero" -> zeroAvailable),
+      "computer" -> zeroPlayable,
+      "positions" -> List(
+        Some(Json.obj("name" -> lila.core.i18n.I18nKey.site.startPosition.txt(), "fen" -> HexFen.initial.fen)),
+        HexFen.readMove("f5f6").flatMap(HexFen.initial.play).map: opening =>
+          Json.obj("name" -> "Central pawn advance (1. f5–f6)", "fen" -> opening.fen),
+        Some(Json.obj("name" -> "Pawn promotion endgame", "fen" -> "6/7/8/9/10/K8P1/10/9/8/7/5k w - 0 1"))
+      ).flatten
+    )
+
   private def editor = Open:
-    val state = get("fen").flatMap(HexFen.read) | HexFen.initial
-    Ok.page(views.hexRound.editor(state, getColor("color") | Color.white))
+    Ok.page(views.hexRound.editor(editorConfig(editorState)))
+
+  private def editorData = Open:
+    fuccess(noStore(Ok(editorConfig(editorState))))
+
+  private def editorPosition = OpenBodyOf(parse.json(1024)):
+    val fen = (summon[BodyContext[JsValue]].body.body \ "fen").asOpt[String]
+    fuccess(fen.flatMap(HexFen.readEditor).fold(BadRequest("Invalid Gliński FEN")): state =>
+      noStore(Ok(editorPositionJson(state)))
+    )
+
+  private def editorPositionJson(state: HexFen.State): JsObject =
+    val legal = HexFen.read(state.fen)
+    Json.obj(
+      "fen" -> state.fen,
+      "position" -> state.position,
+      "legalFen" -> legal.map(_.fen),
+      "playable" -> legal.exists(s => Glinski.destinations(s.position).nonEmpty),
+      "enPassantOptions" -> legal.toList.flatMap(s => HexFen.enPassantOptions(s.position))
+    )
 
   private def freeAnalysis = Open:
     Ok.page(views.hexRound.analysis(None, Nil, get("fen"), engine.available, zeroAvailable))
@@ -127,7 +164,7 @@ final class HexRound(env: Env) extends LilaController(env):
       case Some(doc) if joined(doc) =>
         blockedSpectator(doc).flatMap:
           if _ then fuccess(NotFound)
-          else Ok.page(views.hexRound.analysis(Some(id), moveRecords(doc), None, engine.available, zeroAvailable))
+          else Ok.page(views.hexRound.analysis(Some(id), moveRecords(doc), doc.getAsOpt[String]("initialFen"), engine.available, zeroAvailable))
       case _ => fuccess(NotFound)
 
   private def analysePosition = OpenBodyOf(parse.json(256_000)):
@@ -239,6 +276,8 @@ final class HexRound(env: Env) extends LilaController(env):
     val increment = (json \ "increment").asOpt[Int].getOrElse(3)
     val color = (json \ "color").asOpt[String].getOrElse("white")
     val level = (json \ "level").validateOpt[Int].asOpt
+    val start = (json \ "fen").validateOpt[String].asOpt.flatMap:
+      _.fold(Option(HexFen.initial))(HexFen.read).filter(state => Glinski.destinations(state.position).nonEmpty)
     if !minutes.isFinite || minutes < 0 || minutes > 180 || increment < 0 || increment > 180
     then fuccess(BadRequest("Invalid time control"))
     else if !Set("white", "black", "random").contains(color) then fuccess(BadRequest("Invalid color"))
@@ -246,6 +285,7 @@ final class HexRound(env: Env) extends LilaController(env):
       fuccess(BadRequest("Invalid HexChess Zero strength"))
     else if level.flatten.isDefined && !zeroPlayable then
       fuccess(ServiceUnavailable("HexChess Zero is unavailable."))
+    else if start.isEmpty then fuccess(BadRequest("Invalid or finished Gliński starting position"))
     else
       val ai = level.flatten
       val id = key()
@@ -258,7 +298,7 @@ final class HexRound(env: Env) extends LilaController(env):
       val guest = Glinski.opposite(homeColor)
       val clock = Clock.initial(math.round(minutes * 60_000), increment * 1000L)
       val players = chess.ByColor(ctx.userId.ifTrue(homeColor == "white"), ctx.userId.ifTrue(homeColor == "black"))
-      val doc = newGame(id, white, black, guest, joined = ai.isDefined, clock, ai) ++ accountFields(players)
+      val doc = newGame(id, white, black, guest, joined = ai.isDefined, clock, ai, start.get) ++ accountFields(players)
       env.hexGames.ratingSnapshotFields(players).flatMap(fields => games.insert.one(doc ++ fields)).map: _ =>
         val (hostSeat, invite) = if homeColor == "white" then white -> black else black -> white
         noStore(Created(Json.obj(
@@ -469,7 +509,7 @@ final class HexRound(env: Env) extends LilaController(env):
           else
             val history = moveHistory(doc)
             if ply > history.size then NotFound
-            else replayHistory(history.take(ply)).fold(NotFound)(pos => noStore(Ok(Json.toJson(pos))))
+            else replayHistory(doc, history.take(ply)).fold(NotFound)(pos => noStore(Ok(Json.toJson(pos))))
       case _ => fuccess(NotFound)
 
   private def join(id: String) = OpenBody:
@@ -740,7 +780,7 @@ final class HexRound(env: Env) extends LilaController(env):
         ))
       case Some(offer) if color != offer.color =>
         val (kept, undone) = moveHistory(doc).splitAt(offer.targetPly)
-        replayHistory(kept) match
+        replayHistory(doc, kept) match
           case Some(rewound) if undone.nonEmpty =>
             val positionPatch = bumped ++ bdoc(
               "position" -> Json.stringify(Json.toJson(rewound)),
@@ -815,7 +855,7 @@ final class HexRound(env: Env) extends LilaController(env):
                 val black = key()
                 val nextClock = clock.map(_.reset)
                 val round =
-                  newGame(nextId, white, black, Glinski.opposite(guestColor(doc)), joined = true, nextClock, zeroLevel(doc))
+                  newGame(nextId, white, black, Glinski.opposite(guestColor(doc)), joined = true, nextClock, zeroLevel(doc), initialState(doc))
                 val participants = accounts(doc)
                 val next = lobbyHost(doc).fold(round)(host =>
                   round ++ bdoc(
@@ -853,8 +893,11 @@ final class HexRound(env: Env) extends LilaController(env):
 
   private def playedPlies(doc: Bdoc): Int = moveHistory(doc).size
 
-  private def replayHistory(history: List[String]): Option[Glinski.Position] =
-    history.foldLeft(Option(Glinski.initial)) { (current, json) =>
+  private def initialState(doc: Bdoc): HexFen.State =
+    doc.getAsOpt[String]("initialFen").flatMap(HexFen.read) | HexFen.initial
+
+  private def replayHistory(doc: Bdoc, history: List[String]): Option[Glinski.Position] =
+    history.foldLeft(Option(initialState(doc).position)) { (current, json) =>
       current.flatMap(pos => Glinski.replay(pos, Json.parse(json).as[Glinski.Move]))
     }
 
@@ -921,7 +964,7 @@ final class HexRound(env: Env) extends LilaController(env):
     if lastLegacy < 0 then records
     else
       val (legacy, newer) = records.splitAt(lastLegacy + 1)
-      val (_, annotated) = legacy.foldLeft((Option(Glinski.initial), List.empty[JsObject])) {
+      val (_, annotated) = legacy.foldLeft((Option(initialState(doc).position), List.empty[JsObject])) {
         case ((position, history), record) =>
           val move = record.as[Glinski.Move]
           val next = position.flatMap(Glinski.replay(_, move))
@@ -1008,6 +1051,7 @@ final class HexRound(env: Env) extends LilaController(env):
         "remaining" -> Option.when(active)(doc.getAsOpt[Long]("ratingDue").map(at => math.max(0L, at - now))).flatten
       )),
       "moves" -> moveRecords(doc),
+      "initialPly" -> initialState(doc).ply,
       "chat" -> JsArray(if chatAllowed && color.isDefined then records("chat") else Nil),
       "autoQueen" -> ctx.pref.autoQueen,
       "premoves" -> (if active && ctx.pref.premove then

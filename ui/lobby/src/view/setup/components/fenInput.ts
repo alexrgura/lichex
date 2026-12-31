@@ -1,18 +1,19 @@
 import { h } from 'snabbdom';
 
 import { licon } from 'lib/licon';
-import { initMiniBoard } from 'lib/view';
+import { hl, initMiniBoard } from 'lib/view';
 
 import type SetupController from '@/setupCtrl';
 
 export const fenInput = (ctrl: SetupController) => {
-  if (ctrl.variant() !== 'fromPosition') return null;
+  const hex = ctrl.isHexPosition();
+  if (!hex && ctrl.variant() !== 'fromPosition') return null;
   const fen = ctrl.fen();
   const pov = ctrl.color() === 'black' ? 'black' : 'white';
-  return h('div.config-group', [
+  return hl('div.config-group', [
     h('div.fen__form', [
       h('input#fen-input', {
-        attrs: { placeholder: i18n.site.pasteTheFenStringHere, value: fen },
+        attrs: { placeholder: i18n.site.pasteTheFenStringHere, value: fen, readonly: hex },
         on: {
           input: (e: InputEvent) => {
             ctrl.fen((e.target as HTMLInputElement).value.replace(/_/g, ' ').trim());
@@ -26,22 +27,25 @@ export const fenInput = (ctrl: SetupController) => {
         attrs: {
           'data-icon': licon.Pencil,
           title: i18n.site.boardEditor,
-          href: '/editor' + (fen && !ctrl.fenError ? `/${fen.replace(/ /g, '_')}` : ''),
+          href: hex
+            ? '/hex/editor?' + new URLSearchParams({ fen })
+            : '/editor' + (fen && !ctrl.fenError ? `/${fen.replace(/ /g, '_')}` : ''),
         },
       }),
     ]),
-    h(
-      'a.fen__board',
-      { attrs: { href: `/editor/${ctrl.lastValidFen.replace(/ /g, '_')}` } },
-      !ctrl.lastValidFen || !ctrl.validFen()
-        ? null
-        : h('div.position.mini-board.cg-wrap.is2d', {
-            attrs: { 'data-state': `${ctrl.lastValidFen},${pov}` },
-            hook: {
-              insert: vnode => initMiniBoard(vnode.elm as HTMLElement),
-              update: vnode => initMiniBoard(vnode.elm as HTMLElement),
-            },
-          }),
-    ),
+    !hex &&
+      h(
+        'a.fen__board',
+        { attrs: { href: `/editor/${ctrl.lastValidFen.replace(/ /g, '_')}` } },
+        !ctrl.lastValidFen || !ctrl.validFen()
+          ? null
+          : h('div.position.mini-board.cg-wrap.is2d', {
+              attrs: { 'data-state': `${ctrl.lastValidFen},${pov}` },
+              hook: {
+                insert: vnode => initMiniBoard(vnode.elm as HTMLElement),
+                update: vnode => initMiniBoard(vnode.elm as HTMLElement),
+              },
+            }),
+      ),
   ]);
 };
