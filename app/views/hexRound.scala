@@ -46,6 +46,7 @@ object hexRound:
           attr("data-seat") := correspondenceSeat,
           attr("data-flip") := flip.option("true"),
           attr("data-clock-tenths") := ctx.pref.clockTenths,
+          attr("data-auto-queen") := ctx.pref.autoQueen,
           attr("data-clock-bar") := ctx.pref.clockBar.toString,
           attr("data-kid") := (!ctx.kid.no).toString
         )(
@@ -115,19 +116,6 @@ object hexRound:
                 div(id := "hex-moves", cls := "hex-round__slot")(div()),
                 div(cls := "rcontrols")(
                   div(id := "hex-actions")(div()),
-                  div(id := "hex-promotion-panel", cls := "question", attr("hidden") := "")(
-                    label(
-                      "Promote to ",
-                      select(id := "hex-promotion")(
-                        option(value := "queen")("Queen"),
-                        option(value := "rook")("Rook"),
-                        option(value := "bishop")("Bishop"),
-                        option(value := "knight")("Knight")
-                      )
-                    ),
-                    button(tpe := "button", id := "hex-promote", cls := "fbt")("Promote"),
-                    button(tpe := "button", id := "hex-cancel-promotion", cls := "fbt")("Cancel")
-                  ),
                   p(id := "hex-status", cls := "status", attr("role") := "status")
                 )
               ),
@@ -168,19 +156,6 @@ object hexRound:
           div(id := "hex-analysis-controls"),
           st.section(cls := "analyse__tools")(
             div(id := "hex-analysis-engine"),
-            div(id := "hex-analysis-promotion", cls := "hex-analysis__promotion", attr("hidden") := "")(
-              label(
-                "Promote to ",
-                select(id := "hex-analysis-piece")(
-                  option(value := "queen")("Queen"),
-                  option(value := "rook")("Rook"),
-                  option(value := "bishop")("Bishop"),
-                  option(value := "knight")("Knight")
-                )
-              ),
-              button(tpe := "button", cls := "button", id := "hex-analysis-promote")("Promote"),
-              button(tpe := "button", cls := "fbt", id := "hex-analysis-cancel")(trans.site.cancel())
-            ),
             div(id := "hex-analysis-moves")
           ),
           div(cls := "analyse__underboard")(

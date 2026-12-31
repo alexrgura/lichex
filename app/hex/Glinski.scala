@@ -68,6 +68,18 @@ object Glinski:
 
   def promotes(cell: Cell, color: String) = !(cell + Cell(forward(color), 0)).valid
 
+  def promotionPremoves(position: Position, color: String): Map[String, List[String]] =
+    val dir = forward(color)
+    position.pieces.iterator.collect {
+      case (key, Piece(`color`, "pawn")) =>
+        val targets = Cell.parse(key).toList.flatMap { from =>
+          List(from + Cell(dir, 0), from + Cell(0, dir), from + Cell(dir, -dir))
+            .filter(to => to.valid && promotes(to, color) && position.pieces.get(to.key).forall(_.color != color))
+            .map(_.key)
+        }
+        key -> targets
+    }.filter(_._2.nonEmpty).toMap
+
   private def candidates(position: Position, from: Cell, piece: Piece, attacksOnly: Boolean): List[Cell] =
     if piece.role == "pawn" then
       val dir = forward(piece.color)

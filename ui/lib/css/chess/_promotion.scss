@@ -39,3 +39,21 @@
     transform: none;
   }
 }
+
+// The hex board is an SVG, so its promotion squares use the measured cell size.
+.hex-promotion #promotion-choice {
+  inset: 0;
+
+  square,
+  piece {
+    position: absolute;
+    display: block;
+  }
+
+  piece {
+    inset: 0;
+    background-position: center;
+    background-size: contain;
+    background-repeat: no-repeat;
+  }
+}

@@ -22,7 +22,7 @@ export interface BoardOptions {
   cellLabel?: (key: CellKey) => string;
   coordinates?: CoordinateMode | 'diagram';
   guides?: readonly CoordinateGuide[];
-  onMove: (move: Move) => void;
+  onMove: (move: Move, ctrlKey: boolean) => void;
   onSelect?: (key: CellKey) => void;
 }
 
@@ -287,13 +287,13 @@ export function mountHexBoard(host: HTMLElement, initial: Position, options: Boa
     }
   }
 
-  function activate(key: CellKey) {
+  function activate(key: CellKey, ctrlKey: boolean) {
     if (options.onSelect) return options.onSelect(key);
     if (selected && position.destinations.get(selected)?.has(key)) {
       const from = selected;
       selected = undefined;
       render();
-      options.onMove({ from, to: key });
+      options.onMove({ from, to: key }, ctrlKey);
     } else {
       selected = selected !== key && position.pieces.has(key) && position.destinations.has(key) ? key : undefined;
       render();
@@ -325,15 +325,20 @@ export function mountHexBoard(host: HTMLElement, initial: Position, options: Boa
       board.querySelector('[tabindex="0"]')?.setAttribute('tabindex', '-1');
       group.setAttribute('tabindex', '0');
     });
-    group.addEventListener('click', () => {
+    group.addEventListener('click', event => {
       drawing.clear();
       group.focus();
-      activate(key);
+      activate(key, event.ctrlKey);
+    });
+    // macOS can send a context-menu event for Control + primary click.
+    group.addEventListener('contextmenu', event => {
+      if (event.ctrlKey && event.button === 0 && selected && position.destinations.get(selected)?.has(key))
+        activate(key, true);
     });
     group.addEventListener('keydown', event => {
       if (event.key === 'Enter' || event.key === ' ') {
         event.preventDefault();
-        activate(key);
+        activate(key, event.ctrlKey);
       } else if (event.key === 'Escape') {
         selected = undefined;
         render();

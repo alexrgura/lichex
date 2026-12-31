@@ -1,4 +1,4 @@
-import { mountHexBoard, type CellKey, type Color, type Move, type Role } from 'lib/hexBoard/board';
+import { mountHexBoard, type CellKey, type Color } from 'lib/hexBoard/board';
 import {
   boardCoordinates,
   boardPosition,
@@ -8,6 +8,7 @@ import {
   type RecordedMove,
   type RoundPosition,
 } from 'lib/hexBoard/game';
+import { mountHexPromotion, promotionPreview } from 'lib/hexBoard/promotion';
 import { licon } from 'lib/licon';
 import { hl, mountApp } from 'lib/view';
 import { json, jsonHeader, xhrHeader, url } from 'lib/xhr';
@@ -123,19 +124,19 @@ function setup(root: HTMLElement): void {
   let engineEnabled = false;
   let running: HexEngineId | undefined;
   const engineErrors = new Map<HexEngineId, { node: AnalysisNode; message: string }>();
-  let pendingPromotion: Move | undefined;
-  const promotion = root.querySelector<HTMLElement>('#hex-analysis-promotion')!;
-  const piece = root.querySelector<HTMLSelectElement>('#hex-analysis-piece')!;
+  const boardHost = root.querySelector<HTMLElement>('#hex-analysis-board')!;
   const fenForm = root.querySelector<HTMLFormElement>('#hex-analysis-fen-form')!;
   const fenField = root.querySelector<HTMLInputElement>('#hex-analysis-fen')!;
   const fenError = root.querySelector<HTMLElement>('#hex-analysis-fen-error')!;
   let status = '';
   let showStatus = false;
   const board = mountHexBoard(
-    root.querySelector<HTMLElement>('#hex-analysis-board')!,
+    boardHost,
     { pieces: new Map(), destinations: new Map() },
     { orientation, coordinates: boardCoordinates(), pieceUrl: hexPieceUrl, onMove: move => void play(move) },
   );
+
+  const promotion = mountHexPromotion(boardHost);
 
   const forward = (node: AnalysisNode) => node.preferred ?? node.children[0];
   const endOfLine = () => {
@@ -169,6 +170,7 @@ function setup(root: HTMLElement): void {
             if (action === 'flip') {
               orientation = orientation === 'white' ? 'black' : 'white';
               board.setOrientation(orientation);
+              promotion.redraw();
             }
           },
           redraw,
@@ -376,14 +378,9 @@ function setup(root: HTMLElement): void {
     redrawMoves();
   }
 
-  function closePromotion(): void {
-    pendingPromotion = undefined;
-    promotion.hidden = true;
-  }
-
   async function select(node?: AnalysisNode, scroll = true): Promise<void> {
     if (busy || !node) return;
-    closePromotion();
+    promotion.dismiss();
     if (node.data) {
       show(node, node.data, scroll);
       redrawControls();
@@ -405,13 +402,18 @@ function setup(root: HTMLElement): void {
   async function play(move: RecordedMove): Promise<void> {
     if (busy || !current.data) return;
     if (!move.promotion && needsPromotion(current.data.position, move)) {
-      pendingPromotion = move;
-      promotion.hidden = false;
-      piece.value = 'queen';
-      piece.focus();
+      const data = current.data;
+      const position = boardPosition(data.position, data.destinations);
+      board.setPosition(promotionPreview(position, move));
+      promotion.show(
+        move,
+        data.position.turn,
+        role => void play({ ...move, promotion: role }),
+        () => board.setPosition(position),
+      );
       return;
     }
-    closePromotion();
+    promotion.dismiss();
     const existing = current.children.find(child => sameMove(child.move, move));
     if (existing) return select(existing);
     busy = true;
@@ -449,10 +451,6 @@ function setup(root: HTMLElement): void {
     }
   });
 
-  root.querySelector('#hex-analysis-promote')!.addEventListener('click', () => {
-    if (pendingPromotion) void play({ ...pendingPromotion, promotion: piece.value as Role });
-  });
-  root.querySelector('#hex-analysis-cancel')!.addEventListener('click', closePromotion);
   const replayKeys: Partial<Record<string, ReplayJump>> = {
     ArrowLeft: 'prev',
     ArrowRight: 'next',

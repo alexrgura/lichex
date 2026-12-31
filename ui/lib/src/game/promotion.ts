@@ -3,7 +3,7 @@ import { opposite, key2pos } from '@lichess-org/chessground/util';
 import { h } from 'snabbdom';
 
 import { AutoQueen } from '@/prefs';
-import { type MaybeVNode, bind, onInsert } from '@/view';
+import { type MaybeVNode, onInsert } from '@/view';
 
 import type { WithGround } from './ground';
 
@@ -19,7 +19,63 @@ interface Promoting {
   hooks: Hooks;
 }
 
-const PROMOTABLE_ROLES: Role[] = ['queen', 'knight', 'rook', 'bishop'];
+export const PROMOTABLE_ROLES = ['queen', 'knight', 'rook', 'bishop'] as const;
+
+export const autoQueenForPromotion = (
+  pref: AutoQueen,
+  pre: boolean,
+  ctrlKey = false,
+  forced = false,
+): boolean => !ctrlKey && (pref === AutoQueen.Always || (pref === AutoQueen.OnPremove && pre) || forced);
+
+export function promotionChoice<R extends Role>(
+  roles: readonly R[],
+  color: Color,
+  upward: boolean,
+  squareStyle: (index: number) => string,
+  finish: (role: R) => void,
+  cancel: () => void,
+  pieceStyle?: (role: R) => string,
+): MaybeVNode {
+  return h(
+    'div#promotion-choice.' + (upward ? 'bottom' : 'top'),
+    {
+      hook: onInsert(el => {
+        el.addEventListener('click', cancel);
+        el.oncontextmenu = () => false;
+      }),
+    },
+    roles.map((role, index) =>
+      h(
+        'square',
+        {
+          attrs: {
+            style: squareStyle(index),
+            role: 'button',
+            tabindex: 0,
+            'aria-label': role[0].toUpperCase() + role.slice(1),
+          },
+          hook: onInsert(el => {
+            el.addEventListener('click', event => {
+              event.stopPropagation();
+              finish(role);
+            });
+            el.addEventListener('keydown', event => {
+              if (event.key === 'Escape') {
+                event.preventDefault();
+                cancel();
+              } else if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                finish(role);
+              }
+            });
+          }),
+        },
+        [h('piece.' + role + '.' + color, { attrs: pieceStyle ? { style: pieceStyle(role) } : {} })],
+      ),
+    ),
+  );
+}
 
 export function promote(g: CgApi, key: Key, role: Role): void {
   const piece = g.state.pieces.get(key);
@@ -60,11 +116,8 @@ export class PromotionCtrl {
           return true;
         }
         if (
-          !meta?.ctrlKey &&
           !this.promoting &&
-          (this.autoQueenPref === AutoQueen.Always ||
-            (this.autoQueenPref === AutoQueen.OnPremove && premovePiece) ||
-            forceAutoQueen)
+          autoQueenForPromotion(this.autoQueenPref, !!premovePiece, meta?.ctrlKey, forceAutoQueen)
         ) {
           if (premovePiece) this.setPrePromotion(dest, 'queen');
           else this.doPromote({ orig, dest, hooks }, 'queen');
@@ -103,13 +156,13 @@ export class PromotionCtrl {
   view = (antichess?: boolean): MaybeVNode => {
     const promoting = this.promoting;
     if (!promoting) return undefined;
-    promoting.hooks.show?.(this, antichess ? [...PROMOTABLE_ROLES, 'king'] : PROMOTABLE_ROLES);
+    promoting.hooks.show?.(this, antichess ? [...PROMOTABLE_ROLES, 'king'] : [...PROMOTABLE_ROLES]);
 
     return (
       this.withGround(g =>
         this.renderPromotion(
           promoting.dest,
-          antichess ? PROMOTABLE_ROLES.concat('king') : PROMOTABLE_ROLES,
+          antichess ? [...PROMOTABLE_ROLES, 'king'] : PROMOTABLE_ROLES,
           opposite(g.state.turnColor),
           g.state.orientation,
         ),
@@ -146,34 +199,17 @@ export class PromotionCtrl {
     );
   }
 
-  private renderPromotion(dest: Key, pieces: Role[], color: Color, orientation: Color): MaybeVNode {
+  private renderPromotion(dest: Key, pieces: readonly Role[], color: Color, orientation: Color): MaybeVNode {
     let left = (7 - key2pos(dest)[0]) * 12.5;
     if (orientation === 'white') left = 87.5 - left;
 
-    const vertical = color === orientation ? 'top' : 'bottom';
-
-    return h(
-      'div#promotion-choice.' + vertical,
-      {
-        hook: onInsert(el => {
-          el.addEventListener('click', this.cancel);
-          el.oncontextmenu = () => false;
-        }),
-      },
-      pieces.map((serverRole, i) => {
-        const top = (color === orientation ? i : 7 - i) * 12.5;
-        return h(
-          'square',
-          {
-            attrs: { style: 'top: ' + top + '%;left: ' + left + '%' },
-            hook: bind('click', e => {
-              e.stopPropagation();
-              this.finish(serverRole);
-            }),
-          },
-          [h('piece.' + serverRole + '.' + color)],
-        );
-      }),
+    return promotionChoice(
+      pieces,
+      color,
+      color !== orientation,
+      i => `top: ${(color === orientation ? i : 7 - i) * 12.5}%;left: ${left}%`,
+      role => this.finish(role),
+      this.cancel,
     );
   }
 }

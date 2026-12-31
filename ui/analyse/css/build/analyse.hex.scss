@@ -1,5 +1,6 @@
 @use '../../../lib/src/hexBoard/board.css';
 @import '../../../lib/css/plugin';
+@import '../../../lib/css/chess/promotion';
 
 .hex-analysis {
   .analyse__board {
@@ -12,11 +13,6 @@
       width: 100%;
       height: 100%;
     }
-  }
-
-  &__promotion {
-    padding: 0.5rem;
-    text-align: center;
   }
 
   &__back {

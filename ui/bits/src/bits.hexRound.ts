@@ -4,6 +4,8 @@ import { h } from 'snabbdom';
 import { ChatCtrl } from 'lib/chat/chatCtrl';
 import type { ChatOpts } from 'lib/chat/interfaces';
 import { renderChat } from 'lib/chat/renderChat';
+import { autoQueenForPromotion } from 'lib/game/promotion';
+import { mountHexPromotion, promotionPreview } from 'lib/hexBoard/promotion';
 import { ClockCtrl } from 'lib/game/clock/clockCtrl';
 import { renderClock } from 'lib/game/clock/clockView';
 import { makeFirstMoveExpiration } from 'lib/game/view/firstMoveExpiration';
@@ -14,7 +16,7 @@ import { statusOf } from 'lib/game/view/status';
 import type { StatusName } from 'lib/game';
 import { licon } from 'lib/licon';
 import notify from 'lib/notification';
-import { ShowClockTenths } from 'lib/prefs';
+import { AutoQueen, ShowClockTenths } from 'lib/prefs';
 import { pubsub } from 'lib/pubsub';
 import { storage } from 'lib/storage';
 import { bind, hl, mountApp } from 'lib/view';
@@ -69,6 +71,7 @@ interface GameState {
   moves: RecordedMove[];
   chat: ChatLine[];
   destinations: Record<CellKey, CellKey[]>;
+  promotionPremoves?: Record<CellKey, CellKey[]> | null;
 }
 
 const endStatuses: Partial<Record<GameStatus, StatusName>> = {
@@ -240,21 +243,23 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
   let confirming: 'draw' | 'resign' | undefined;
   let replay: { ply: number; position: RoundPosition } | undefined;
   let replayRequest = 0;
-  let pendingPromotion: Move | undefined;
-  const promotionPanel = document.querySelector<HTMLElement>('#hex-promotion-panel')!;
+  let queuedPromotion: { move: Move; role: Role } | undefined;
+  const autoQueen = Number(root.dataset.autoQueen ?? AutoQueen.Never) as AutoQueen;
+  const boardHost = root.querySelector<HTMLElement>('#hex-board')!;
   const chat = document.querySelector<HTMLElement>('#hex-chat')!;
   const chatStatus = document.querySelector<HTMLElement>('#hex-chat-status')!;
   watchers(root.querySelector<HTMLElement>('.chat__members')!);
   const board = mountHexBoard(
-    document.querySelector<HTMLElement>('#hex-board')!,
+    boardHost,
     { pieces: new Map(), destinations: new Map() },
     {
       orientation,
       coordinates: boardCoordinates(),
       pieceUrl: hexPieceUrl,
-      onMove: move => void sendMove(move),
+      onMove: chooseMove,
     },
   );
+  const promotion = mountHexPromotion(boardHost);
   let firstMoveDeadline: number | undefined;
   const renderExpiration = makeFirstMoveExpiration();
   const redrawExpirations = (['top', 'bottom'] as const).map(side =>
@@ -278,6 +283,7 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
   function flipBoard(): void {
     orientation = orientation === 'white' ? 'black' : 'white';
     board.setOrientation(orientation);
+    promotion.redraw();
     redrawExpiration();
     redrawClocks.forEach(redraw => redraw());
     redrawPlayers.forEach(redraw => redraw());
@@ -495,7 +501,11 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
 
   function displayPosition(): void {
     if (!state) return;
-    board.setPosition(boardPosition(replay?.position ?? state.position, replay ? undefined : state.destinations));
+    const position = boardPosition(
+      replay?.position ?? state.position,
+      replay ? undefined : (state.promotionPremoves ?? state.destinations),
+    );
+    board.setPosition({ ...position, target: replay ? undefined : queuedPromotion?.move.to });
   }
 
   async function goTo(ply: number): Promise<void> {
@@ -512,8 +522,7 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
         return;
       }
     }
-    pendingPromotion = undefined;
-    promotionPanel.hidden = true;
+    promotion.dismiss();
     displayPosition();
     redrawMoves();
     redrawActions();
@@ -698,8 +707,8 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
     if (boardChanged || ratingsChanged) redrawPlayers.forEach(redraw => redraw());
 
     if (boardChanged) {
-      pendingPromotion = undefined;
-      promotionPanel.hidden = true;
+      promotion.dismiss();
+      if (next.status !== 'playing') queuedPromotion = undefined;
       displayPosition();
       for (const color of ['white', 'black'] as const) {
         const computer = next.computer?.color === color ? next.computer : undefined;
@@ -762,6 +771,14 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
       const result = gameResult(next);
       status.classList.toggle('hex-result-status', !!result);
       status.textContent = result?.text ?? describe(next);
+      if (queuedPromotion && next.seat === next.position.turn && !busy) {
+        const { move, role } = queuedPromotion;
+        queuedPromotion = undefined;
+        displayPosition();
+        if (next.status === 'playing' && next.destinations[move.from]?.includes(move.to) &&
+          needsPromotion(next.position, move))
+          void sendMove(move, role);
+      }
       if (next.seat && next.status === 'playing' && next.computer?.color === next.position.turn)
         void playComputer(next.revision);
     } catch {
@@ -787,32 +804,45 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
     await refresh();
   }
 
-  document.querySelector('#hex-promote')!.addEventListener('click', () => {
-    if (!pendingPromotion) return;
-    const piece = document.querySelector<HTMLSelectElement>('#hex-promotion')!.value as Role;
-    void sendMove(pendingPromotion, piece);
-  });
+  function chooseMove(move: Move, ctrlKey: boolean): void {
+    if (!state?.seat || busy || replay || promotion.isOpen()) return;
+    const color = state.seat;
+    const pre = state.position.turn !== color;
+    if (!needsPromotion(state.position, move)) {
+      if (!pre) void sendMove(move);
+      return;
+    }
 
-  document.querySelector('#hex-cancel-promotion')!.addEventListener('click', () => {
-    pendingPromotion = undefined;
-    promotionPanel.hidden = true;
+    queuedPromotion = undefined;
+    const select = (role: Role) => {
+      if (pre) {
+        queuedPromotion = { move, role };
+        displayPosition();
+      } else void sendMove(move, role);
+    };
+    if (autoQueenForPromotion(autoQueen, pre, ctrlKey)) {
+      select('queen');
+      return;
+    }
+    if (!pre) board.setPosition(promotionPreview(boardPosition(state.position), move));
+    promotion.show(move, color, select, displayPosition);
+  }
+
+  boardHost.addEventListener('contextmenu', () => {
+    if (queuedPromotion) {
+      queuedPromotion = undefined;
+      displayPosition();
+    }
   });
 
   async function sendMove(move: Move, promotion?: Role): Promise<void> {
     if (!state || busy || replay || state.seat !== state.position.turn) return;
-    if (!promotion && needsPromotion(state.position, move)) {
-      pendingPromotion = move;
-      promotionPanel.hidden = false;
-      document.querySelector<HTMLSelectElement>('#hex-promotion')!.focus();
-      return;
-    }
-    pendingPromotion = undefined;
-    promotionPanel.hidden = true;
     busy = true;
     try {
       await request(`${endpoint}/move`, 'POST', token, { ...move, promotion, revision: state.revision });
       await refresh();
     } catch {
+      displayPosition();
       status.textContent = 'The move was rejected. Refreshing the position…';
     } finally {
       busy = false;
