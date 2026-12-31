@@ -22,6 +22,7 @@ export interface BoardOptions {
   cellLabel?: (key: CellKey) => string;
   coordinates?: CoordinateMode | 'diagram';
   guides?: readonly CoordinateGuide[];
+  trackModifiers?: boolean;
   onMove: (move: Move, ctrlKey: boolean) => void;
   onSelect?: (key: CellKey) => void;
 }
@@ -87,6 +88,9 @@ const drawingColors = ['#15781b', '#882020', '#003088', '#e68f00'];
 type Drawing = Move & { color: string };
 type DrawingGesture = { pointer: number; from: CellKey; to?: CellKey; color: string };
 
+// The button mask can still identify a primary press when macOS reports its button as secondary.
+const primaryPointer = (event: PointerEvent) => event.button === 0 || event.buttons === 1;
+
 function mountDrawing(board: SVGSVGElement, orientation: () => Color) {
   const layer = svg('g');
   layer.classList.add('hex-board__drawings');
@@ -138,7 +142,7 @@ function mountDrawing(board: SVGSVGElement, orientation: () => Color) {
 
   board.addEventListener('contextmenu', event => event.preventDefault());
   board.addEventListener('pointerdown', event => {
-    if (event.pointerType !== 'mouse' || event.button !== 2) return;
+    if (event.pointerType !== 'mouse' || (event.button !== 2 || primaryPointer(event))) return;
     const from = keyAt(event);
     if (!from) return;
     event.preventDefault();
@@ -244,6 +248,17 @@ export function mountHexBoard(host: HTMLElement, initial: Position, options: Boa
   let orientation = options.orientation;
   let position = initial;
   let selected: CellKey | undefined;
+  let selectedWithControl = false;
+  let controlDown = false;
+  const modifiers = new AbortController();
+  const trackControl = (event: KeyboardEvent) => {
+    controlDown = event.ctrlKey;
+  };
+  if (options.trackModifiers) {
+    for (const type of ['keydown', 'keyup'] as const)
+      window.addEventListener(type, trackControl, { capture: true, signal: modifiers.signal });
+    window.addEventListener('blur', () => (controlDown = false), { signal: modifiers.signal });
+  }
   let primaryPress: { key: CellKey; ctrlKey: boolean; handled: boolean } | undefined;
   const views = new Map<CellKey, CellView>();
 
@@ -294,9 +309,11 @@ export function mountHexBoard(host: HTMLElement, initial: Position, options: Boa
       const from = selected;
       selected = undefined;
       render();
-      options.onMove({ from, to: key }, ctrlKey);
+      options.onMove({ from, to: key }, ctrlKey || selectedWithControl);
+      selectedWithControl = false;
     } else {
       selected = selected !== key && position.pieces.has(key) && position.destinations.has(key) ? key : undefined;
+      selectedWithControl = !!selected && ctrlKey;
       render();
     }
   }
@@ -333,13 +350,15 @@ export function mountHexBoard(host: HTMLElement, initial: Position, options: Boa
     }
 
     group.addEventListener('pointerdown', event => {
-      primaryPress = event.button === 0 ? { key, ctrlKey: event.ctrlKey, handled: false } : undefined;
+      primaryPress = primaryPointer(event)
+        ? { key, ctrlKey: event.ctrlKey || controlDown, handled: false }
+        : undefined;
     });
     group.addEventListener('pointercancel', () => (primaryPress = undefined));
     group.addEventListener('click', event => {
       const press = primaryPress?.key === key && event.detail > 0 ? primaryPress : undefined;
       primaryPress = undefined;
-      if (!press?.handled) activateFromPointer(event.ctrlKey || !!press?.ctrlKey);
+      if (!press?.handled) activateFromPointer(event.ctrlKey || controlDown || !!press?.ctrlKey);
     });
     // A Mac Control-click can arrive as a secondary context menu after a primary press.
     group.addEventListener('contextmenu', event => {
@@ -351,7 +370,7 @@ export function mountHexBoard(host: HTMLElement, initial: Position, options: Boa
     group.addEventListener('keydown', event => {
       if (event.key === 'Enter' || event.key === ' ') {
         event.preventDefault();
-        activate(key, event.ctrlKey);
+        activate(key, event.ctrlKey || controlDown);
       } else if (event.key === 'Escape') {
         selected = undefined;
         render();
@@ -400,6 +419,7 @@ export function mountHexBoard(host: HTMLElement, initial: Position, options: Boa
       drawing.redraw();
     },
     destroy() {
+      modifiers.abort();
       board.remove();
     },
   };

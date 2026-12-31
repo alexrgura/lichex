@@ -71,6 +71,7 @@ interface GameState {
   moves: RecordedMove[];
   chat: ChatLine[];
   destinations: Record<CellKey, CellKey[]>;
+  autoQueen?: AutoQueen;
   promotionPremoves?: Record<CellKey, CellKey[]> | null;
 }
 
@@ -256,6 +257,7 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
       orientation,
       coordinates: boardCoordinates(),
       pieceUrl: hexPieceUrl,
+      trackModifiers: true,
       onMove: chooseMove,
     },
   );
@@ -820,7 +822,7 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
         displayPosition();
       } else void sendMove(move, role);
     };
-    if (autoQueenForPromotion(autoQueen, pre, ctrlKey)) {
+    if (autoQueenForPromotion(state.autoQueen ?? autoQueen, pre, ctrlKey)) {
       select('queen');
       return;
     }

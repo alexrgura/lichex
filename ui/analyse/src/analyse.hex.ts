@@ -133,7 +133,13 @@ function setup(root: HTMLElement): void {
   const board = mountHexBoard(
     boardHost,
     { pieces: new Map(), destinations: new Map() },
-    { orientation, coordinates: boardCoordinates(), pieceUrl: hexPieceUrl, onMove: move => void play(move) },
+    {
+      orientation,
+      coordinates: boardCoordinates(),
+      trackModifiers: true,
+      pieceUrl: hexPieceUrl,
+      onMove: move => void play(move),
+    },
   );
 
   const promotion = mountHexPromotion(boardHost);

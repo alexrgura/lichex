@@ -1,5 +1,6 @@
 import { mountHexBoard, type CellKey, type CoordinateGuide, type Move, type Role } from 'lib/hexBoard/board';
 import { boardCoordinates, boardPosition, hexPieceUrl, type RoundPosition } from 'lib/hexBoard/game';
+import { mountHexPromotion, promotionPreview } from 'lib/hexBoard/promotion';
 
 import type { LearnProgress } from './learn';
 import storage from './storage';
@@ -38,7 +39,6 @@ export function initModule({ exercise, key, level, progress, coordinateGuides }:
   const goal = document.querySelector<HTMLElement>('#hex-learn-goal')!;
   const status = document.querySelector<HTMLElement>('#hex-learn-status')!;
   const next = document.querySelector<HTMLElement>('#hex-learn-next')!;
-  const promotion = document.querySelector<HTMLElement>('#hex-learn-promotion')!;
   const retry = document.querySelector<HTMLButtonElement>('#hex-learn-retry')!;
   const intro = document.querySelector<HTMLDialogElement>('#hex-learn-intro')!;
   const showIntro = document.querySelector<HTMLButtonElement>('#hex-learn-show-intro')!;
@@ -47,7 +47,6 @@ export function initModule({ exercise, key, level, progress, coordinateGuides }:
   let completed = false;
   let stepIndex = 0;
   let replyTimer: number | undefined;
-  let promotionAnswers: Answer[] = [];
 
   const positionView = (position: LessonPosition) => ({
     ...boardPosition(position),
@@ -81,6 +80,7 @@ export function initModule({ exercise, key, level, progress, coordinateGuides }:
     orientation: 'white',
     coordinates: coordinateGuides ? 'outside' : boardCoordinates(),
     pieceUrl: hexPieceUrl,
+    trackModifiers: true,
     onMove,
     onSelect:
       steps[0].find &&
@@ -91,6 +91,7 @@ export function initModule({ exercise, key, level, progress, coordinateGuides }:
         else status.textContent = step.retry;
       }),
   });
+  const promotion = mountHexPromotion(host);
   showIntro.addEventListener('click', () => intro.showModal());
   if (level === 1 && !results.data.stages[key]?.scores.some(score => score > 0)) intro.showModal();
 
@@ -105,14 +106,22 @@ export function initModule({ exercise, key, level, progress, coordinateGuides }:
       return;
     }
     if (answer.move.promotion) {
-      promotionAnswers = answers;
-      const preview = {
-        ...answer.position,
-        pieces: { ...answer.position.pieces, [move.to]: step.position.pieces[move.from] },
-      };
-      board.setPosition(boardPosition(preview));
-      promotion.hidden = false;
-      promotion.querySelector<HTMLButtonElement>('button')?.focus();
+      const position = display();
+      const color = step.position.pieces[move.from].color;
+      board.setPosition(promotionPreview(position, move));
+      promotion.show(
+        move,
+        color,
+        role => {
+          const choice = answers.find(a => a.move.promotion === role);
+          if (choice) advance(choice);
+          else {
+            board.setPosition(position);
+            status.textContent = step.retry;
+          }
+        },
+        () => board.setPosition(position),
+      );
     } else advance(answer);
   }
 
@@ -137,15 +146,14 @@ export function initModule({ exercise, key, level, progress, coordinateGuides }:
     board.setPosition(display());
     goal.textContent = steps[stepIndex].goal;
     status.textContent = '';
-    promotion.hidden = true;
-    promotionAnswers = [];
+    promotion.dismiss();
     next.hidden = true;
   }
 
   async function complete(position: LessonPosition, target?: CellKey): Promise<void> {
     completed = true;
     board.setPosition({ ...positionView(position), target });
-    promotion.hidden = true;
+    promotion.dismiss();
     status.textContent = i18n.learn.greatJob;
     retry.disabled = true;
     try {
@@ -160,12 +168,6 @@ export function initModule({ exercise, key, level, progress, coordinateGuides }:
     }
   }
 
-  promotion.querySelectorAll<HTMLButtonElement>('[data-promotion]').forEach(button => {
-    button.addEventListener('click', () => {
-      const answer = promotionAnswers.find(a => a.move.promotion === button.dataset.promotion);
-      if (answer) advance(answer);
-    });
-  });
   retry.addEventListener('click', () => {
     window.clearTimeout(replyTimer);
     steps = exercise.steps;

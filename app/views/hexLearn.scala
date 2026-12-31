@@ -85,18 +85,6 @@ object hexLearn:
                     else trl.backToMenu()
                   )
                 ),
-                div(cls := "hex-learn__promotion", id := "hex-learn-promotion", attr("hidden") := "")(
-                  List(
-                    "queen" -> trl.theQueen,
-                    "rook" -> trl.theRook,
-                    "bishop" -> trl.theBishop,
-                    "knight" -> trl.theKnight
-                  ).map { (role, name) =>
-                    button(cls := "button button-metal", tpe := "button", attr("data-promotion") := role)(
-                      name()
-                    )
-                  }
-                ),
                 div(cls := "hex-learn__levels")(
                   (1 to lesson.exercises.size).map { i =>
                     a(

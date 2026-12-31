@@ -963,6 +963,7 @@ final class HexRound(env: Env) extends LilaController(env):
       )),
       "moves" -> moveRecords(doc),
       "chat" -> JsArray(if chatAllowed && color.isDefined then records("chat") else Nil),
+      "autoQueen" -> ctx.pref.autoQueen,
       "promotionPremoves" -> (if active && ctx.pref.premove then
         color.filterNot(_ == position.turn).map(Glinski.promotionPremoves(position, _))
         else None),
