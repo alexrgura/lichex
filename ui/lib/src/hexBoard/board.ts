@@ -244,6 +244,7 @@ export function mountHexBoard(host: HTMLElement, initial: Position, options: Boa
   let orientation = options.orientation;
   let position = initial;
   let selected: CellKey | undefined;
+  let primaryPress: { key: CellKey; ctrlKey: boolean; handled: boolean } | undefined;
   const views = new Map<CellKey, CellView>();
 
   const board = svg('svg');
@@ -325,15 +326,27 @@ export function mountHexBoard(host: HTMLElement, initial: Position, options: Boa
       board.querySelector('[tabindex="0"]')?.setAttribute('tabindex', '-1');
       group.setAttribute('tabindex', '0');
     });
-    group.addEventListener('click', event => {
+    function activateFromPointer(ctrlKey: boolean) {
       drawing.clear();
       group.focus();
-      activate(key, event.ctrlKey);
+      activate(key, ctrlKey);
+    }
+
+    group.addEventListener('pointerdown', event => {
+      primaryPress = event.button === 0 ? { key, ctrlKey: event.ctrlKey, handled: false } : undefined;
     });
-    // macOS can send a context-menu event for Control + primary click.
+    group.addEventListener('pointercancel', () => (primaryPress = undefined));
+    group.addEventListener('click', event => {
+      const press = primaryPress?.key === key && event.detail > 0 ? primaryPress : undefined;
+      primaryPress = undefined;
+      if (!press?.handled) activateFromPointer(event.ctrlKey || !!press?.ctrlKey);
+    });
+    // A Mac Control-click can arrive as a secondary context menu after a primary press.
     group.addEventListener('contextmenu', event => {
-      if (event.ctrlKey && event.button === 0 && selected && position.destinations.get(selected)?.has(key))
-        activate(key, true);
+      if (primaryPress?.key !== key || !primaryPress.ctrlKey || primaryPress.handled) return;
+      event.preventDefault();
+      primaryPress.handled = true;
+      activateFromPointer(true);
     });
     group.addEventListener('keydown', event => {
       if (event.key === 'Enter' || event.key === ' ') {
