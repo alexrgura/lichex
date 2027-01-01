@@ -19,17 +19,23 @@ object HexExplorer:
   given play.api.libs.json.OWrites[Player] = Json.writes[Player]
   given play.api.libs.json.OWrites[Game] = Json.writes[Game]
 
-  val speeds = List(chess.Speed.Bullet, chess.Speed.Blitz, chess.Speed.Rapid, chess.Speed.Classical)
+  private val speeds = lila.gameSearch.FormHelpers.glinskiSpeeds.map(_.key.value)
+  private val ratings = List(400, 1000, 1200, 1400, 1600, 1800, 2000, 2200, 2500)
 
-  case class Filters(speed: Option[String], minRating: Option[Int], maxRating: Option[Int]):
-    def query: Bdoc =
-      val range = bdoc("$gte" -> minRating, "$lte" -> maxRating)
-      bdoc("explorerSpeed" -> speed) ++
-        (if minRating.isDefined || maxRating.isDefined then bdoc("explorerRating" -> range) else bdoc())
-
-    def params: List[(String, String)] =
-      List("speed" -> speed, "minRating" -> minRating.map(_.toString), "maxRating" -> maxRating.map(_.toString))
-        .flatMap((key, value) => value.map(key -> _))
+  def filter(speedFilter: Option[String], ratingFilter: Option[String]): Bdoc =
+    val selectedSpeeds = speedFilter.toList.flatMap(_.split(",")).filter(speeds.contains).distinct
+    val selectedRatings = ratingFilter.toList.flatMap(_.split(",")).flatMap(_.toIntOption).toSet
+    val ranges = ratings.zipWithIndex.collect {
+      case (rating, i) if selectedRatings(rating) =>
+        bdoc("explorerRating" -> bdoc(
+          "$gte" -> (if i == 0 then Some(0) else Some(rating)),
+          "$lt" -> ratings.lift(i + 1)
+        ))
+    }
+    (if selectedSpeeds.nonEmpty && selectedSpeeds.size < speeds.size then
+      bdoc("explorerSpeed" -> bdoc("$in" -> selectedSpeeds))
+    else bdoc()) ++
+      (if ranges.nonEmpty && ranges.size < ratings.size then bdoc("$or" -> ranges) else bdoc())
 
   val publicGames = bdoc(
     "archive.public" -> true,
@@ -73,7 +79,10 @@ object HexExplorer:
       white <- ratings.getAsOpt[lila.core.perf.Perf]("white")
       black <- ratings.getAsOpt[lila.core.perf.Perf]("black")
     yield (white.intRating.value + black.intRating.value) / 2
-    bdoc("explorerMetadata" -> true, "explorerSpeed" -> speed, "explorerRating" -> average)
+    bdoc(
+      "explorerMetadata" -> true, "explorerSpeed" -> speed, "explorerRating" -> average,
+      "explorerPlies" -> game.getAsOpt[List[String]]("moves").fold(0)(_.size)
+    )
 
   def index(game: Bdoc): Bdoc =
     import Glinski.given

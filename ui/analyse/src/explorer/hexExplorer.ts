@@ -1,12 +1,14 @@
 import { cellKey, cells, glinskiCoordinate, type Role } from 'lib/hexBoard/board';
 import type { RecordedMove } from 'lib/hexBoard/game';
 import { numberFormat } from 'lib/i18n';
-import { bind, bindSubmit, hl, type VNode } from 'lib/view';
+import { licon } from 'lib/licon';
+import { storedJsonProp } from 'lib/storage';
+import { bind, dataIcon, hl, type VNode } from 'lib/view';
 import { json, url } from 'lib/xhr';
 
-import { broadcastsSpeeds } from './explorerConfig';
+import { allRatings, broadcastsSpeeds, ratingFilters, saveFilters, speedFilters } from './explorerConfig';
 import { resultBar } from './explorerView';
-import type { OpeningMoveStats } from './interfaces';
+import type { ExplorerSpeed, OpeningMoveStats } from './interfaces';
 
 interface Player {
   name?: string;
@@ -43,7 +45,9 @@ export class HexExplorer {
   private request?: AbortController;
   private key?: string;
   private fen?: string;
-  private filters: Record<string, string> = {};
+  private speeds = storedJsonProp<ExplorerSpeed[]>('analyse.explorer.glinski.speed', () => broadcastsSpeeds);
+  private ratings = storedJsonProp('analyse.explorer.glinski.rating', () => allRatings);
+  private filters: Record<string, string> = this.selectedFilters();
   private configuring = false;
   private data?: Data;
   private failed = false;
@@ -82,47 +86,22 @@ export class HexExplorer {
     );
   }
 
-  private filterForm(): VNode {
-    return hl(
-      'form',
-      {
-        hook: bindSubmit(event => {
-          this.filters = Object.fromEntries(
-            [...new FormData(event.currentTarget as HTMLFormElement)]
-              .filter(([, value]) => !!value)
-              .map(([key, value]) => [key, String(value)]),
-          );
-          this.configuring = false;
-          this.update(this.fen);
-          this.redraw();
-        }),
-      },
-      [
-        hl('label', [
-          i18n.site.timeControl,
-          hl('select', { attrs: { name: 'speed' } }, [
-            hl('option', { attrs: { value: '' } }, '—'),
-            ...broadcastsSpeeds.map(speed =>
-              hl(
-                'option',
-                { attrs: { value: speed, selected: this.filters.speed === speed } },
-                i18n.site[speed],
-              ),
-            ),
-          ]),
-        ]),
-        hl('fieldset', [
-          hl('legend', i18n.search.ratingExplanation),
-          ...(['minRating', 'maxRating'] as const).map((key, index) =>
-            hl('label', [
-              index ? i18n.search.to : i18n.search.from,
-              hl('input', { attrs: { type: 'number', name: key, min: 0, value: this.filters[key] ?? '' } }),
-            ]),
-          ),
-        ]),
-        hl('button.button.button-thin', { attrs: { type: 'submit' } }, i18n.site.apply),
-      ],
-    );
+  private selectedFilters(): Record<string, string> {
+    const speeds = broadcastsSpeeds.filter(speed => this.speeds().includes(speed));
+    const ratings = allRatings.filter(rating => this.ratings().includes(rating));
+    return {
+      ...(speeds.length < broadcastsSpeeds.length && { speeds: speeds.join(',') }),
+      ...(ratings.length < allRatings.length && { ratings: ratings.join(',') }),
+    };
+  }
+
+  private toggleConfig(): void {
+    this.configuring = !this.configuring;
+    if (!this.configuring) {
+      this.filters = this.selectedFilters();
+      this.update(this.fen);
+    }
+    this.redraw();
   }
 
   view(): VNode {
@@ -132,24 +111,31 @@ export class HexExplorer {
     const total = data?.moves.reduce((count, move) => count + sum(move), 0) ?? 0;
     const player = ({ name, rating }: Player) =>
       (name || i18n.site.anonymous) + (rating ? ` (${rating})` : '');
+    const title = hl('div.explorer-title', [
+      hl('span.active', i18n.site.openingExplorer),
+      hl('a', { attrs: { href: '/games/search?perf=21' } }, i18n.site.database),
+      hl('button.fbt.toconf', {
+        attrs: {
+          'aria-label': this.configuring ? 'Close configuration' : 'Open configuration',
+          ...dataIcon(this.configuring ? licon.X : licon.Gear),
+        },
+        hook: bind('click', () => this.toggleConfig()),
+      }),
+    ]);
+    if (this.configuring)
+      return hl('section.explorer-box.sub-box.explorer__config', [
+        hl('div.config', [
+          title,
+          hl('div', [
+            speedFilters(this.speeds, this.redraw, broadcastsSpeeds),
+            ratingFilters(this.ratings, this.redraw),
+          ]),
+          saveFilters(() => this.toggleConfig()),
+        ]),
+      ]);
     return hl('section.explorer-box.sub-box', { class: { loading: !data && !this.failed } }, [
       hl('div.overlay'),
-      hl('div.explorer-title', [
-        hl('span', i18n.site.openingExplorer),
-        hl('a', { attrs: { href: url('/hex/games', this.filters) } }, i18n.site.database),
-        hl(
-          'button.toconf',
-          {
-            attrs: { type: 'button', 'aria-expanded': this.configuring },
-            hook: bind('click', () => {
-              this.configuring = !this.configuring;
-              this.redraw();
-            }),
-          },
-          i18n.site.filterGames,
-        ),
-      ]),
-      this.configuring && this.filterForm(),
+      title,
       this.failed && hl('p', { attrs: { role: 'status' } }, 'Could not load the opening explorer.'),
       data && !total && !data.recentGames.length && hl('p', i18n.site.noGameFound),
       !!total &&

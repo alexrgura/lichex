@@ -126,13 +126,6 @@ export class ExplorerConfigCtrl {
     if (this.data.playerName.value() === name) this.data.playerName.value('');
   };
 
-  toggleMany =
-    <T>(c: Prop<T[]>) =>
-    (value: T) => {
-      if (!c().includes(value)) c(c().concat([value]));
-      else if (c().length > 1) c(c().filter(v => v !== value));
-    };
-
   toggleColor = () => this.data.color(opposite(this.data.color()));
 
   toggleOpen = () => {
@@ -164,15 +157,18 @@ const dbViews: Record<ExplorerDb, (ctrl: ExplorerConfigCtrl) => VNode> = {
 
 export const view = (ctrl: ExplorerConfigCtrl): VNode[] => [
   (dbViews[ctrl.data.db()] || dbViews.lichess)(ctrl),
+  saveFilters(ctrl.toggleOpen),
+];
+
+export const saveFilters = (save: () => void): VNode =>
   h(
     'section.save',
     h(
       'button.button.button-green.text',
-      { attrs: dataIcon(licon.Checkmark), hook: bind('click', ctrl.toggleOpen) },
+      { attrs: dataIcon(licon.Checkmark), hook: bind('click', save) },
       i18n.site.allSet,
     ),
-  ),
-];
+  );
 
 const selectText = 'Select a Lichess player';
 
@@ -221,39 +217,54 @@ const masterDb = (ctrl: ExplorerConfigCtrl) =>
   ]);
 
 const radioButton =
-  <T>(ctrl: ExplorerConfigCtrl, storage: Prop<T[]>, render: (t: T) => VNode | string) =>
+  <T>(redraw: Redraw, storage: Prop<T[]>, render: (t: T) => VNode | string) =>
   (v: T) =>
     h(
       'button',
       {
         attrs: { 'aria-pressed': `${storage().includes(v)}`, title: ucfirst(String(v)) },
-        hook: bind('click', _ => ctrl.toggleMany(storage)(v), ctrl.root.redraw),
+        hook: bind(
+          'click',
+          () => {
+            const selected = storage();
+            if (!selected.includes(v)) storage([...selected, v]);
+            else if (selected.length > 1) storage(selected.filter(value => value !== v));
+          },
+          redraw,
+        ),
       },
       render(v),
     );
 
-const lichessDb = (ctrl: ExplorerConfigCtrl) =>
-  h('div', [speedSection(ctrl), ratingSection(ctrl), monthSection(ctrl)]);
-
-const broadcastsDb = (ctrl: ExplorerConfigCtrl) =>
-  h('div', [speedSection(ctrl, broadcastsSpeeds), ratingSection(ctrl), monthSection(ctrl)]);
-
-const ratingSection = (ctrl: ExplorerConfigCtrl) =>
+export const ratingFilters = (rating: Prop<number[]>, redraw: Redraw): VNode =>
   h('section.rating', [
     h('label', i18n.site.averageElo),
-    h('div.choices', allRatings.map(radioButton(ctrl, ctrl.data.rating, r => r.toString()))),
+    h('div.choices', allRatings.map(radioButton(redraw, rating, r => r.toString()))),
   ]);
 
-const speedSection = (ctrl: ExplorerConfigCtrl, speeds: ExplorerSpeed[] = allSpeeds) =>
+export const speedFilters = (speed: Prop<ExplorerSpeed[]>, redraw: Redraw, speeds = allSpeeds): VNode =>
   h('section.speed', [
     h('label', i18n.site.timeControl),
-    h('div.choices', speeds.map(radioButton(ctrl, ctrl.data.speed, s => icon(perfIcons[s])()))),
+    h('div.choices', speeds.map(radioButton(redraw, speed, s => icon(perfIcons[s])()))),
+  ]);
+
+const speedSection = (ctrl: ExplorerConfigCtrl, speeds = allSpeeds) =>
+  speedFilters(ctrl.data.speed, ctrl.root.redraw, speeds);
+
+const lichessDb = (ctrl: ExplorerConfigCtrl) =>
+  h('div', [speedSection(ctrl), ratingFilters(ctrl.data.rating, ctrl.root.redraw), monthSection(ctrl)]);
+
+const broadcastsDb = (ctrl: ExplorerConfigCtrl) =>
+  h('div', [
+    speedSection(ctrl, broadcastsSpeeds),
+    ratingFilters(ctrl.data.rating, ctrl.root.redraw),
+    monthSection(ctrl),
   ]);
 
 const modeSection = (ctrl: ExplorerConfigCtrl) =>
   h('section.mode', [
     h('label', i18n.site.mode),
-    h('div.choices', allModes.map(radioButton(ctrl, ctrl.data.mode, m => i18n.site[m]))),
+    h('div.choices', allModes.map(radioButton(ctrl.root.redraw, ctrl.data.mode, m => i18n.site[m]))),
   ]);
 
 const monthInput = (prop: StoredProp<Month>, after: () => Month, redraw: Redraw) => {

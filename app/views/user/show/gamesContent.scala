@@ -63,7 +63,7 @@ object gamesContent:
                   views.game.mini(pov)(cls := "paginated")
             else pager.currentPageResults.map {
               case game: Game => views.game.widgets(List(game), user = u.some, ownerLink = ctx.is(u))
-              case game: ProfileGameHistory.Archived => hexGame(game, u.id)
+              case game: ProfileGameHistory.Archived => hexGame(game, u.id.some)
             },
             (hexOnly && pager.nbResults == 0).option(p(cls := "box__pad")(trans.site.noGameFound())),
             pagerNext(pager, np => routes.User.games(u.username, filterName, np).url)
@@ -72,8 +72,8 @@ object gamesContent:
     )
 
 
-  private def hexGame(game: ProfileGameHistory.Archived, user: UserId)(using Context): Frag =
-    val color = game.colorOf(user)
+  def hexGame(game: ProfileGameHistory.Archived, user: Option[UserId])(using Context): Frag =
+    val color = user.fold(chess.Color.White)(game.colorOf)
     val ui = views.game.ui
     val widgets = ui.widgets
     val status = game.status match
@@ -95,7 +95,7 @@ object gamesContent:
               }
             }
     st.article(cls := "game-row paginated", attr("data-glinski-game") := game.id)(
-      widgets.overlayLink(href := game.url(user), attr("aria-label") := lila.rating.PerfType.Glinski.trans),
+      widgets.overlayLink(href := user.fold(s"/hex/game/${game.id}")(game.url), attr("aria-label") := lila.rating.PerfType.Glinski.trans),
       div(
         cls := "game-row__board",
         attr("data-hex-preview") := game.position,
@@ -119,6 +119,6 @@ object gamesContent:
           )
         ),
         div(cls := "versus")(player(chess.Color.White), div(cls := "swords", dataIcon := Icon.Swords), player(chess.Color.Black)),
-        widgets.finishedResult(end, game.winner, Some(color))
+        widgets.finishedResult(end, game.winner, user.map(_ => color))
       )
     )

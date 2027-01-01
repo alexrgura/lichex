@@ -92,7 +92,7 @@ final class HexRound(env: Env) extends LilaController(env):
     case Route("GET", "/hex/editor") => editor
     case Route("GET", "/hex/editor.json") => editorData
     case Route("POST", "/hex/editor/position") => editorPosition
-    case Route("GET", "/hex/games") => archive
+    case Route("GET", "/hex/games") => archiveRedirect
     case Route("GET", "/hex/explorer/lichess") => openingExplorer
     case Route("GET", "/hex/analysis") => freeAnalysis
     case Route("POST", "/hex/analysis") => analysePosition
@@ -183,32 +183,8 @@ final class HexRound(env: Env) extends LilaController(env):
       "enPassantOptions" -> legal.toList.flatMap(s => HexFen.enPassantOptions(s.position))
     )
 
-  private def explorerFilters(using Context) =
-    def rating(key: String) = get(key).flatMap(_.toIntOption).filter(_ >= 0)
-    HexExplorer.Filters(
-      get("speed").filter(key => HexExplorer.speeds.exists(_.key.value == key)),
-      rating("minRating"),
-      rating("maxRating")
-    )
-
-  private def archive = Open:
-    val filters = explorerFilters
-    val before = get("before").filter(_.matches("[0-9a-f]{32}"))
-    before.traverse(id =>
-      games.find(HexExplorer.publicGames ++ bid(id), bdoc("archiveAt" -> true).some).one[Bdoc]
-    ).flatMap: cursor =>
-      val filter = (before, cursor.flatten.flatMap(_.getAsOpt[Instant]("archiveAt"))) match
-        case (Some(id), Some(date)) => bdoc("$or" -> List(
-          bdoc("archiveAt" -> bdoc("$lt" -> date)),
-          bdoc("archiveAt" -> date, "_id" -> bdoc("$lt" -> id))
-        ))
-        case _ => bdoc()
-      recentGames(filter ++ filters.query, HexExplorer.summaryFields, 31).flatMap: docs =>
-        Ok.page(views.hexRound.archive(
-          docs.take(30).flatMap(gameSummary),
-          docs.lift(30).flatMap(_ => docs.lift(29)).flatMap(_.getAsOpt[String]("_id")),
-          filters
-        ))
+  private def archiveRedirect = Open:
+    fuccess(Redirect(s"${routes.Search.index().url}?perf=${PerfKey.glinski.id.value}"))
 
   private def recentGames(filter: Bdoc, projection: Bdoc, count: Int) =
     games.find(HexExplorer.publicGames ++ filter, projection.some)
@@ -235,7 +211,7 @@ final class HexRound(env: Env) extends LilaController(env):
       case None => fuccess(BadRequest("Invalid Gliński FEN"))
       case Some(state) =>
         val fen = HexExplorer.key(state.position)
-        val filters = explorerFilters.query
+        val filters = HexExplorer.filter(get("speeds"), get("ratings"))
         HexExplorer.moves(games, fen, filters).zip(
           recentGames(filters ++ bdoc("explorer.fen" -> fen), HexExplorer.summaryFields ++ bdoc("explorer.$" -> true), 12)
         ).map: (moves, docs) =>
@@ -500,7 +476,7 @@ final class HexRound(env: Env) extends LilaController(env):
 
   if hexEnabled then
     lila.common.LilaScheduler("HexOpeningExplorer", _.Every(4.seconds), _.AtMost(20.seconds), _.Delay(5.seconds)):
-      games.find(HexExplorer.publicGames ++ bdoc("explorerMetadata" -> bdoc("$ne" -> true)),
+      games.find(HexExplorer.publicGames ++ bdoc("explorerPlies" -> bdoc("$exists" -> false)),
         HexExplorer.indexFields.some
       ).cursor[Bdoc]().list(25).flatMap(_.sequentially { doc =>
         val fields = HexExplorer.metadata(doc) ++

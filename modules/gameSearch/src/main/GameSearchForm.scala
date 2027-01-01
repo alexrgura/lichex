@@ -25,6 +25,7 @@ final private[gameSearch] class GameSearchForm:
       )(SearchPlayer.apply)(unapply),
       "winnerColor" -> optional(numberIn(FormHelpers.winnerColors)),
       "perf" -> optional(numberIn(perfKeys.map(_.id.value))),
+      "speed" -> optional(stringIn(FormHelpers.glinskiSpeeds.map(_.key.value).toSet)),
       "source" -> optional(numberIn(FormHelpers.sources)),
       "mode" -> optional(numberIn(FormHelpers.modes)),
       "turnsMin" -> optional(numberIn(FormHelpers.turns)),
@@ -58,6 +59,7 @@ case class SearchData(
     players: SearchPlayer = SearchPlayer(),
     winnerColor: Option[Int] = None,
     perf: Option[Int] = None,
+    speed: Option[String] = None,
     source: Option[Int] = None,
     mode: Option[Int] = None,
     turnsMin: Option[Int] = None,
@@ -77,6 +79,8 @@ case class SearchData(
     analysed: Option[Boolean] = None,
     sort: Option[SearchSort] = None
 ):
+
+  def glinski = perf.contains(PerfKey.glinski.id.value)
 
   def sortOrDefault = sort | SearchSort()
 

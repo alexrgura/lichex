@@ -17,19 +17,24 @@ final class GameSearchUi(helpers: Helpers)(
   import helpers.{ *, given }
   import trans.search as trs
 
-  def index(form: Form[?], paginator: Option[Paginator[Game]] = None, nbGames: Long, glinski: Option[String] = None)(using
-      ctx: Context
-  )(using ClientName) =
+  def index(
+      form: Form[?],
+      paginator: Option[Paginator[Game]] = None,
+      nbGames: Long,
+      glinski: Boolean = false,
+      hexResults: Option[Paginator[Frag]] = None
+  )(using ctx: Context)(using ClientName) =
     val f = SearchForm(helpers)(form)
+    val results = paginator.map(p => (p, gameWidgets(p.currentPageResults))).orElse(
+      hexResults.map(p => (p, frag(p.currentPageResults)))
+    )
     Page(trs.searchInXGames.txt(nbGames.localize, nbGames))
       .js(Esm("bits.gameSearch"))
       .js(infiniteScrollEsmInit)
-      .css("bits.search"):
+      .css("bits.search")
+      .css(hexResults.isDefined.option("bits.hexRound")):
         main(cls := "box page-small search")(
           h1(cls := "box__top")(trs.advancedSearch()),
-          glinski.map(name => p(cls := "box__pad")(
-            a(href := "/hex/games")(s"$name • ${trans.site.database.txt()}")
-          )),
           st.form(
             noFollow,
             cls := "box__pad search__form",
@@ -51,7 +56,8 @@ final class GameSearchUi(helpers: Helpers)(
               f.hasAi,
               f.aiLevel,
               source,
-              f.perf,
+              f.perf(glinski),
+              glinski.option(f.speed),
               f.mode,
               f.turns,
               f.duration,
@@ -74,7 +80,7 @@ final class GameSearchUi(helpers: Helpers)(
             )
           ),
           div(cls := "search__result", id := "results")(
-            paginator.map { pager =>
+            results.map { (pager, widgets) =>
               val permalink =
                 a(cls := "permalink", href := routes.Search.index(), noFollow)("Permalink")
               if pager.nbResults > 0 then
@@ -85,7 +91,7 @@ final class GameSearchUi(helpers: Helpers)(
                     permalink
                   ),
                   div(cls := "search__rows infinite-scroll")(
-                    gameWidgets(pager.currentPageResults),
+                    widgets,
                     pagerNext(pager, np => routes.Search.index(np).url)
                   )
                 )
@@ -114,7 +120,7 @@ final class GameSearchUi(helpers: Helpers)(
         f.duration,
         f.clock,
         f.source,
-        f.perf,
+        f.perf(false),
         f.mode
       ),
       table(
@@ -226,17 +232,29 @@ final class SearchForm(helpers: Helpers)(form: Form[?])(using Translate):
       td(form3.select(form("source"), FormHelpers.sources, "".some))
     )
 
-  def perf =
+  def perf(glinski: Boolean) =
     tr(
       th(label(`for` := form3.id(form("perf")))(trans.site.variant())),
       td(
         form3.select(
           form("perf"),
-          perfKeys.map: v =>
+          perfKeys.filter(key => glinski || key != PerfKey.glinski).map: v =>
             v.id -> v.perfTrans,
           "".some
         )
       )
+    )
+
+  def speed =
+    tr(
+      data("glinski-speed") := PerfKey.glinski.id.value,
+      cls := (!form("perf").value.contains(PerfKey.glinski.id.value.toString)).option("none"),
+      th(label(`for` := form3.id(form("speed")))(trans.site.timeControl())),
+      td(form3.select(
+        form("speed"),
+        FormHelpers.glinskiSpeeds.map(s => s.key.value -> PerfKey(s.key.value).fold(s.key.value)(_.perfTrans)),
+        "".some
+      ))
     )
 
   def mode =

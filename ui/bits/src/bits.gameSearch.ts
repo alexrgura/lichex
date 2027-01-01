@@ -1,3 +1,4 @@
+import { renderHexPreviews } from 'lib/hexBoard/preview';
 import { pubsub } from 'lib/pubsub';
 
 site.load.then(() => {
@@ -6,6 +7,22 @@ site.load.then(() => {
   const $usernames = $form.find('.usernames input');
   const $userRows = $form.find('.user-row');
   const $result = $('.search__result');
+
+  renderHexPreviews();
+  pubsub.on('content-loaded', renderHexPreviews);
+
+  const speedRow = form?.querySelector<HTMLElement>('[data-glinski-speed]');
+  const speed = speedRow?.querySelector('select');
+  const variant = form?.querySelector<HTMLSelectElement>('select[name="perf"]');
+  if (speedRow && speed && variant) {
+    const toggleSpeed = () => {
+      const enabled = variant.value === speedRow.dataset.glinskiSpeed;
+      speedRow.classList.toggle('none', !enabled);
+      speed.disabled = !enabled;
+    };
+    variant.addEventListener('change', toggleSpeed);
+    toggleSpeed();
+  }
 
   function getUsernames() {
     const us: string[] = [];

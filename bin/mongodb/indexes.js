@@ -409,3 +409,5 @@ db.local_hex_game.updateMany(
   { zeroLevel: { $exists: true }, explorerIndexed: true },
   { $unset: { explorer: "", explorerIndexed: "" } }
 );
+
+db.local_hex_game.createIndex({ "archive.public": 1, explorerPlies: 1 });

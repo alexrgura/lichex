@@ -48,6 +48,8 @@ object FormHelpers:
       i => trans.site.nbSeconds.pluralSameTxt(i)
     ).toList
 
+  val glinskiSpeeds = List(chess.Speed.Bullet, chess.Speed.Blitz, chess.Speed.Rapid, chess.Speed.Classical)
+
   def winnerColors(using Translate) = List(1 -> trans.site.white.txt(), 2 -> trans.site.black.txt())
 
   val sources = lila.core.game.Source.searchable.map { v =>
