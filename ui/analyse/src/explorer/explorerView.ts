@@ -20,7 +20,7 @@ import {
 } from './interfaces';
 import { showTablebase } from './tablebaseView';
 
-function resultBar(move: OpeningMoveStats): VNode {
+export function resultBar(move: Pick<OpeningMoveStats, 'white' | 'draws' | 'black'>): VNode {
   const sum = move.white + move.draws + move.black;
   const section = (key: 'white' | 'black' | 'draws') => {
     const percent = (move[key] * 100) / sum;

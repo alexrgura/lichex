@@ -7,6 +7,7 @@ final class Search(env: Env) extends LilaController(env):
   private def searchForm(using Translate) = env.gameSearch.forms.search
 
   def index(p: Int) = AuthOrScopedBody(_.Web.Mobile) { _ ?=> me ?=>
+    val glinskiArchive = Option.when(env.hexGames.enabled)(lila.rating.PerfType.Glinski.trans)
     env.game.cached.nbTotal.flatMap: nbGames =>
       val page = p.atLeast(1)
       Reasonable(page, Max(100)):
@@ -14,13 +15,13 @@ final class Search(env: Env) extends LilaController(env):
           val form = searchForm
             .bindFromRequest()
             .withError(key = "", message = "Please only send one request at a time")
-          TooManyRequests.page(views.gameSearch.index(form, none, nbGames))
+          TooManyRequests.page(views.gameSearch.index(form, none, nbGames, glinskiArchive))
         limit.search(me.userId, rateLimited, cost = scala.math.sqrt(page.toDouble).toInt):
           limit.searchConcurrency(me.userId, concurrencyLimited):
             bindForm(searchForm)(
               failure =>
                 negotiate(
-                  BadRequest.page(views.gameSearch.index(failure, none, nbGames)),
+                  BadRequest.page(views.gameSearch.index(failure, none, nbGames, glinskiArchive)),
                   BadRequest(jsonError("Could not process search query"))
                 ),
               data =>
@@ -32,7 +33,7 @@ final class Search(env: Env) extends LilaController(env):
                         _.so(env.gameSearch.paginator(query, page))
                   .flatMap: pager =>
                     negotiate(
-                      Ok.page(views.gameSearch.index(searchForm.fill(data), pager, nbGames)),
+                      Ok.page(views.gameSearch.index(searchForm.fill(data), pager, nbGames, glinskiArchive)),
                       pager.fold(BadRequest(jsonError("Could not process search query")).toFuccess): pager =>
                         env.game.userGameApi.jsPaginatorWithPreload(pager).dmap(Ok(_))
                     )

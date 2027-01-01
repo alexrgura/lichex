@@ -17,7 +17,7 @@ final class GameSearchUi(helpers: Helpers)(
   import helpers.{ *, given }
   import trans.search as trs
 
-  def index(form: Form[?], paginator: Option[Paginator[Game]] = None, nbGames: Long)(using
+  def index(form: Form[?], paginator: Option[Paginator[Game]] = None, nbGames: Long, glinski: Option[String] = None)(using
       ctx: Context
   )(using ClientName) =
     val f = SearchForm(helpers)(form)
@@ -27,6 +27,9 @@ final class GameSearchUi(helpers: Helpers)(
       .css("bits.search"):
         main(cls := "box page-small search")(
           h1(cls := "box__top")(trs.advancedSearch()),
+          glinski.map(name => p(cls := "box__pad")(
+            a(href := "/hex/games")(s"$name • ${trans.site.database.txt()}")
+          )),
           st.form(
             noFollow,
             cls := "box__pad search__form",

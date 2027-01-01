@@ -16,6 +16,7 @@ import type { TreeNodeLite } from 'lib/tree/types';
 import { bind, dataIcon, hl, mountApp, onInsert } from 'lib/view';
 import { url } from 'lib/xhr';
 
+import { HexExplorer } from './explorer/hexExplorer';
 import { parseHexPgn, renderHexPgn } from './hexPgn';
 import {
   hexAnalysisHeaders as analysisHeaders,
@@ -141,6 +142,16 @@ function setup(root: HTMLElement): void {
     last: endOfLine,
   };
 
+  const explorer = new HexExplorer(
+    () => redrawExplorer(),
+    move => void play(move),
+  );
+  const redrawExplorer = mountApp({
+    el: root.querySelector('#hex-analysis-explorer')!,
+    makeCtrl: redraw => redraw,
+    view: () => explorer.view(),
+  });
+
   const redrawControls = mountApp({
     el: root.querySelector('#hex-analysis-controls')!,
     makeCtrl: redraw => redraw,
@@ -157,6 +168,12 @@ function setup(root: HTMLElement): void {
             if (!busy) void select(controls[action]());
           },
           onAction: action => {
+            if (action === 'opening-explorer') {
+              explorer.enabled = !explorer.enabled;
+              explorer.update(current.data?.fen);
+              redrawExplorer();
+              redrawControls();
+            }
             if (action === 'flip') {
               orientation = orientation === 'white' ? 'black' : 'white';
               board.setOrientation(orientation);
@@ -165,15 +182,28 @@ function setup(root: HTMLElement): void {
           },
           redraw,
         },
-        hl('button.fbt', {
-          attrs: {
-            type: 'button',
-            title: i18n.site.flipBoard,
-            'aria-label': i18n.site.flipBoard,
-            'data-act': 'flip',
-            'data-icon': licon.Switch,
-          },
-        }),
+        [
+          hl('button.fbt', {
+            class: { active: explorer.enabled },
+            attrs: {
+              type: 'button',
+              title: i18n.site.openingExplorer,
+              'aria-label': i18n.site.openingExplorer,
+              'aria-pressed': explorer.enabled,
+              'data-act': 'opening-explorer',
+              'data-icon': licon.Book,
+            },
+          }),
+          hl('button.fbt', {
+            attrs: {
+              type: 'button',
+              title: i18n.site.flipBoard,
+              'aria-label': i18n.site.flipBoard,
+              'data-act': 'flip',
+              'data-icon': licon.Switch,
+            },
+          }),
+        ],
       ),
   });
 
@@ -582,6 +612,7 @@ function setup(root: HTMLElement): void {
     redrawEngine();
     redrawInputs();
     void updateEngine();
+    explorer.update(data.fen);
   }
 
   function showError(message: string): void {

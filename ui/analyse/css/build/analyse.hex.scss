@@ -32,6 +32,24 @@
     }
   }
 
+  .explorer-box {
+    .explorer-title {
+      justify-content: space-between;
+      padding-inline: 0.7em;
+    }
+
+    p {
+      padding: 0.7em;
+    }
+
+    .moves button,
+    .games a {
+      display: block;
+      width: 100%;
+      text-align: inherit;
+    }
+  }
+
   &__back {
     margin-top: $block-gap;
   }

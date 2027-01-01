@@ -8,7 +8,7 @@ import play.api.mvc.{ AnyContent, RequestHeader, Result }
 import play.api.routing.Router
 
 import lila.app.{ *, given }
-import lila.app.hex.{ HexGames, LecotEngine, ZeroEngine }
+import lila.app.hex.{ HexExplorer, HexGames, LecotEngine, ZeroEngine }
 import lila.core.hex.{ Glinski, HexFen }
 import lila.core.chat.PublicSource
 import lila.db.dsl.*
@@ -92,6 +92,8 @@ final class HexRound(env: Env) extends LilaController(env):
     case Route("GET", "/hex/editor") => editor
     case Route("GET", "/hex/editor.json") => editorData
     case Route("POST", "/hex/editor/position") => editorPosition
+    case Route("GET", "/hex/games") => archive
+    case Route("GET", "/hex/explorer/lichess") => openingExplorer
     case Route("GET", "/hex/analysis") => freeAnalysis
     case Route("POST", "/hex/analysis") => analysePosition
     case Route("POST", "/hex/analysis/import") => importAnalysis
@@ -180,6 +182,54 @@ final class HexRound(env: Env) extends LilaController(env):
       "playable" -> legal.exists(s => Glinski.destinations(s.position).nonEmpty),
       "enPassantOptions" -> legal.toList.flatMap(s => HexFen.enPassantOptions(s.position))
     )
+
+  private def archive = Open:
+    val before = get("before").filter(_.matches("[0-9a-f]{32}"))
+    before.traverse(id =>
+      games.find(HexExplorer.publicGames ++ bid(id), bdoc("archiveAt" -> true).some).one[Bdoc]
+    ).flatMap: cursor =>
+      val filter = (before, cursor.flatten.flatMap(_.getAsOpt[Instant]("archiveAt"))) match
+        case (Some(id), Some(date)) => bdoc("$or" -> List(
+          bdoc("archiveAt" -> bdoc("$lt" -> date)),
+          bdoc("archiveAt" -> date, "_id" -> bdoc("$lt" -> id))
+        ))
+        case _ => bdoc()
+      recentGames(filter, HexExplorer.summaryFields, 31).flatMap: docs =>
+        Ok.page(views.hexRound.archive(
+          docs.take(30).flatMap(gameSummary),
+          docs.lift(30).flatMap(_ => docs.lift(29)).flatMap(_.getAsOpt[String]("_id"))
+        ))
+
+  private def recentGames(filter: Bdoc, projection: Bdoc, count: Int) =
+    games.find(HexExplorer.publicGames ++ filter, projection.some)
+      .sort(bdoc("archiveAt" -> -1, "_id" -> -1)).cursor[Bdoc]().list(count)
+
+  private def gameSummary(doc: Bdoc): Option[HexExplorer.Game] =
+    for
+      id <- doc.getAsOpt[String]("_id")
+      archive <- doc.getAsOpt[Bdoc]("archive")
+    yield
+      val players = accounts(doc)
+      val ratings = doc.getAsOpt[Bdoc]("ratingStart")
+      def player(color: chess.Color) =
+        val rating = ratings.flatMap(_.getAsOpt[lila.core.perf.Perf](color.name)).map(_.intRating.value)
+        val name = players(color).map(env.user.lightUserApi.syncFallback(_).name.value)
+          .orElse(doc.getAsOpt[Int]("zeroLevel").filter(_ => doc.getAsOpt[String]("guest").contains(color.name)).map(_ => "HexChess Zero"))
+        HexExplorer.Player(name, rating)
+      val entry = doc.getAsOpt[List[Bdoc]]("explorer").flatMap(_.headOption)
+      HexExplorer.Game(id, player(chess.Color.White), player(chess.Color.Black),
+        archive.getAsOpt[String]("winner"), archive.getAsOpt[Instant]("finishedAt").orElse(doc.getAsOpt[Instant]("archiveAt")),
+        entry.flatMap(_.getAsOpt[Int]("ply")), entry.flatMap(_.getAsOpt[String]("san")))
+
+  private def openingExplorer = Open:
+    get("fen").flatMap(HexFen.read) match
+      case None => fuccess(BadRequest("Invalid Gliński FEN"))
+      case Some(state) =>
+        val fen = HexExplorer.key(state.position)
+        HexExplorer.moves(games, fen).zip(
+          recentGames(bdoc("explorer.fen" -> fen), HexExplorer.summaryFields ++ bdoc("explorer.$" -> true), 12)
+        ).map: (moves, docs) =>
+          noStore(Ok(Json.obj("moves" -> moves, "recentGames" -> docs.flatMap(gameSummary))))
 
   private def freeAnalysis = Open:
     Ok.page(views.hexRound.analysis(None, Nil, get("fen"), engine.available, zeroAvailable))
@@ -437,6 +487,17 @@ final class HexRound(env: Env) extends LilaController(env):
     lila.common.LilaScheduler("HexGameHistory", _.Every(4.seconds), _.AtMost(20.seconds), _.Delay(5.seconds)):
       games.find(bdoc("historyIndexed" -> bdoc("$exists" -> false))).cursor[Bdoc]().list(50)
         .flatMap(_.sequentially(backfillHistory)).void
+
+  if hexEnabled then
+    lila.common.LilaScheduler("HexOpeningExplorer", _.Every(4.seconds), _.AtMost(20.seconds), _.Delay(5.seconds)):
+      games.find(HexExplorer.publicGames ++ bdoc("explorerIndexed" -> bdoc("$ne" -> true)),
+        bdoc("moves" -> true, "initialFen" -> true, "revision" -> true).some
+      ).cursor[Bdoc]().list(25).flatMap(_.sequentially { doc =>
+        games.update.one(
+          bdoc("_id" -> doc.getAsOpt[String]("_id").get, "revision" -> doc.getAsOpt[Int]("revision")),
+          bdoc("$set" -> HexExplorer.index(doc))
+        ).void
+      }).void
 
   private def legacyDate(doc: Bdoc): Option[Instant] =
     doc.getAsOpt[Instant]("createdAt")

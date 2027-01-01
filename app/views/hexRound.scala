@@ -139,6 +139,29 @@ object hexRound:
       .flag(_.zoom):
         main(id := "board-editor")
 
+  def archive(games: List[lila.app.hex.HexExplorer.Game], next: Option[String])(using Context) =
+    Page(s"${PerfType.Glinski.trans} • ${trans.site.database.txt()}")
+      .flag(_.noRobots):
+        main(cls := "box box-pad page-small")(
+          h1(s"${PerfType.Glinski.trans} • ${trans.site.database.txt()}"),
+          p(a(href := "/hex/analysis")(trans.site.openingExplorer())),
+          if games.isEmpty then p(trans.site.noGameFound())
+          else table(cls := "slist")(
+            thead(tr(th(trans.site.white()), th(trans.site.black()), th(trans.site.whiteDrawBlack()), th(trans.search.date()))),
+            tbody(games.map { game =>
+              def player(p: lila.app.hex.HexExplorer.Player) =
+                frag(p.name.fold[Frag](trans.site.anonymous())(name => frag(name)), p.rating.map(r => s" ($r)"))
+              tr(
+                td(player(game.white)),
+                td(player(game.black)),
+                td(a(href := game.url)(game.result)),
+                td(game.date.filter(_ != java.time.Instant.EPOCH).map(showDate))
+              )
+            })
+          ),
+          next.map(id => p(a(cls := "button button-metal", href := s"/hex/games?before=$id")(trans.site.next())))
+        )
+
   def analysis(
       gameId: Option[String],
       moves: List[JsObject],
@@ -165,7 +188,8 @@ object hexRound:
           div(id := "hex-analysis-controls"),
           st.section(cls := "analyse__tools")(
             div(id := "hex-analysis-engine"),
-            div(id := "hex-analysis-moves")
+            div(id := "hex-analysis-moves"),
+            div(id := "hex-analysis-explorer")
           ),
           div(cls := "analyse__underboard")(div(id := "hex-analysis-inputs")),
           st.aside(cls := "analyse__side")(
