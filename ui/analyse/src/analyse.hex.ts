@@ -5,6 +5,7 @@ import {
   boardPosition,
   hexPieceUrl,
   moveNotation,
+  movePreview,
   needsPromotion,
   type RecordedMove,
 } from 'lib/hexBoard/game';
@@ -630,12 +631,16 @@ function setup(root: HTMLElement): void {
     promotion.dismiss();
     const existing = current.children.find(child => sameMove(child.move, move));
     if (existing) return select(existing);
+    const position = current.data;
     busy = true;
+    board.setPosition(movePreview(position.position, move));
     redrawControls();
     try {
-      const next = await loadPosition(current, baseFen, move);
-      if (next.move) show(addChild(current, next.move), next);
+      const next = await loadHexPosition(position.fen, [], move);
+      if (!next.move) throw new Error('Missing move');
+      show(addChild(current, next.move), next);
     } catch {
+      board.setPosition(boardPosition(position.position, position.destinations));
       showError('Could not play that move.');
     } finally {
       busy = false;

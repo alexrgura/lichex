@@ -26,6 +26,7 @@ import {
   boardPosition,
   hexPieceUrl,
   moveNotation,
+  movePreview,
   needsPromotion,
   type RecordedMove,
   type RoundPosition,
@@ -250,7 +251,7 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
   let orientation: Color = root.dataset.flip ? 'black' : 'white';
   let state: GameState | undefined;
   let busy = false;
-  let refreshing = false;
+  let refreshInFlight: Promise<void> | undefined;
   let computerPending = false;
   let computerRetryAt = 0;
   let computerErrorRevision: number | undefined;
@@ -827,9 +828,20 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
     return next.check ? `${turn} · Check` : turn;
   }
 
-  async function refresh(): Promise<void> {
-    if (refreshing || openingRematch) return;
-    refreshing = true;
+  function refresh(): Promise<void> {
+    if (openingRematch) return Promise.resolve();
+    return (refreshInFlight ??= fetchState().finally(() => {
+      refreshInFlight = undefined;
+    }));
+  }
+
+  async function refreshAfterAction(): Promise<void> {
+    // A poll started before the POST can still contain the previous position.
+    await refreshInFlight;
+    await refresh();
+  }
+
+  async function fetchState(): Promise<void> {
     try {
       const next = (await (await request(endpoint, 'GET', token)).json()) as GameState;
       if (state && next.revision < state.revision) return;
@@ -856,8 +868,6 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
     } catch {
       status.classList.remove('hex-result-status');
       status.textContent = 'Reconnecting to the game…';
-    } finally {
-      refreshing = false;
     }
   }
 
@@ -873,7 +883,7 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
     } finally {
       computerPending = false;
     }
-    await refresh();
+    await refreshAfterAction();
   }
 
   function chooseMove(move: Move, ctrlKey: boolean): void {
@@ -919,11 +929,13 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
   async function sendMove(move: Move, promotion?: Role): Promise<void> {
     if (!state || busy || replay || state.seat !== state.position.turn) return;
     busy = true;
+    board.setPosition(movePreview(state.position, { ...move, promotion }));
     try {
       await request(`${endpoint}/move`, 'POST', token, { ...move, promotion, revision: state.revision });
-      await refresh();
+      await refreshAfterAction();
     } catch {
       displayPosition();
+      void refreshAfterAction();
       status.textContent = 'The move was rejected. Refreshing the position…';
     } finally {
       busy = false;

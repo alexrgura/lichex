@@ -246,7 +246,14 @@ function drawCoordinates(group: SVGGElement, orientation: Color, mode: Coordinat
   }
 }
 
-type CellView = { group: SVGGElement; image: SVGImageElement };
+const cellClasses = ['target', 'check', 'selected', 'destination', 'premove-destination', 'premove', 'last'];
+type CellView = {
+  group: SVGGElement;
+  image: SVGImageElement;
+  coordinate: string;
+  piece?: string;
+  flags: number;
+};
 const keyboardDirections: Record<string, Cell> = {
   ArrowLeft: { q: 0, r: -1 },
   ArrowRight: { q: 0, r: 1 },
@@ -293,44 +300,51 @@ export function mountHexBoard(host: HTMLElement, initial: Position, options: Boa
   board.setAttribute('role', 'group');
   board.setAttribute('aria-label', 'Hexagonal chessboard');
 
+  function positionCells() {
+    for (const cell of cells) {
+      const { x, y } = project(cell, orientation);
+      views.get(cellKey(cell))!.group.setAttribute('transform', `translate(${x},${y})`);
+    }
+  }
+
   function render() {
     const destinations = selected && position.destinations.get(selected);
-    for (const cell of cells) {
-      const key = cellKey(cell);
-      const { group, image } = views.get(key)!;
-      const { x, y } = project(cell, orientation);
-      group.setAttribute('transform', `translate(${x},${y})`);
+    for (const [key, view] of views) {
       const piece = position.pieces.get(key);
-      const isDestination = !!destinations && destinations.has(key);
       const label = piece ? `${piece.color} ${piece.role}` : 'empty';
-      group.setAttribute(
-        'aria-label',
-        `${options.cellLabel?.(key) ?? glinskiCoordinate(key)}: ${label}${isDestination ? (position.premoveDestinations ? ', premove destination' : ', legal destination') : ''}`,
-      );
-      group.setAttribute('aria-pressed', String(selected === key));
-      group.classList.toggle('hex-board__target', position.target === key);
-      group.classList.toggle('hex-board__check', position.check === key);
-      group.classList.toggle('hex-board__selected', selected === key);
-      group.classList.toggle('hex-board__destination', isDestination);
-      group.classList.toggle(
-        'hex-board__premove-destination',
-        isDestination && !!position.premoveDestinations,
-      );
-      group.classList.toggle(
-        'hex-board__premove',
-        position.premove?.from === key || position.premove?.to === key,
-      );
-      group.classList.toggle(
-        'hex-board__last',
-        position.lastMove?.from === key || position.lastMove?.to === key,
-      );
-      if (piece) {
-        image.setAttribute('href', options.pieceUrl(piece));
-        image.removeAttribute('visibility');
-      } else {
-        image.removeAttribute('href');
-        image.setAttribute('visibility', 'hidden');
+      const isDestination = !!destinations && destinations.has(key);
+      const isPremoveDestination = isDestination && !!position.premoveDestinations;
+      const flags =
+        Number(position.target === key) |
+        (Number(position.check === key) << 1) |
+        (Number(selected === key) << 2) |
+        (Number(isDestination) << 3) |
+        (Number(isPremoveDestination) << 4) |
+        (Number(position.premove?.from === key || position.premove?.to === key) << 5) |
+        (Number(position.lastMove?.from === key || position.lastMove?.to === key) << 6);
+      const changed = view.flags ^ flags;
+      const pieceChanged = view.piece !== label;
+      if (pieceChanged) {
+        view.piece = label;
+        if (piece) {
+          view.image.setAttribute('href', options.pieceUrl(piece));
+          view.image.removeAttribute('visibility');
+        } else {
+          view.image.removeAttribute('href');
+          view.image.setAttribute('visibility', 'hidden');
+        }
       }
+      if (pieceChanged || changed & 24)
+        view.group.setAttribute(
+          'aria-label',
+          `${view.coordinate}: ${label}${isDestination ? (isPremoveDestination ? ', premove destination' : ', legal destination') : ''}`,
+        );
+      if (changed & 4) view.group.setAttribute('aria-pressed', String(selected === key));
+      if (changed)
+        cellClasses.forEach((name, i) => {
+          if (changed & (1 << i)) view.group.classList.toggle(`hex-board__${name}`, !!(flags & (1 << i)));
+        });
+      view.flags = flags;
     }
   }
 
@@ -355,6 +369,8 @@ export function mountHexBoard(host: HTMLElement, initial: Position, options: Boa
     | { pointer: number; from: CellKey; x: number; y: number; ctrlKey: boolean; started: boolean }
     | undefined;
   let suppressClick = false;
+  let dragFrame = 0;
+  let dragPoint: PointerEvent | undefined;
   const ghost = svg('image');
   ghost.classList.add('hex-board__drag-ghost');
   ghost.setAttribute('width', '38');
@@ -363,6 +379,9 @@ export function mountHexBoard(host: HTMLElement, initial: Position, options: Boa
 
   function stopDrag() {
     if (!drag) return;
+    cancelAnimationFrame(dragFrame);
+    dragFrame = 0;
+    dragPoint = undefined;
     views.get(drag.from)?.group.classList.remove('hex-board__drag-origin');
     ghost.setAttribute('visibility', 'hidden');
     if (board.hasPointerCapture(drag.pointer)) board.releasePointerCapture(drag.pointer);
@@ -388,9 +407,8 @@ export function mountHexBoard(host: HTMLElement, initial: Position, options: Boa
     board.addEventListener('pointermove', event => {
       if (drag?.pointer !== event.pointerId) return;
       if (!drag.started && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 4) return;
-      const transform = board.getScreenCTM();
       const piece = position.pieces.get(drag.from);
-      if (!transform || !piece) return;
+      if (!piece) return;
       if (!drag.started) {
         drag.started = true;
         selected = drag.from;
@@ -401,9 +419,18 @@ export function mountHexBoard(host: HTMLElement, initial: Position, options: Boa
         ghost.removeAttribute('visibility');
         drawing.clear();
       }
-      const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(transform.inverse());
-      ghost.setAttribute('x', String(point.x - 19));
-      ghost.setAttribute('y', String(point.y - 19));
+      dragPoint = event;
+      if (!dragFrame)
+        dragFrame = requestAnimationFrame(() => {
+          dragFrame = 0;
+          const transform = board.getScreenCTM();
+          if (!dragPoint || !transform) return;
+          const point = new DOMPoint(dragPoint.clientX, dragPoint.clientY).matrixTransform(
+            transform.inverse(),
+          );
+          ghost.setAttribute('x', String(point.x - 19));
+          ghost.setAttribute('y', String(point.y - 19));
+        });
     });
     board.addEventListener('pointerup', event => {
       if (drag?.pointer !== event.pointerId) return;
@@ -436,6 +463,7 @@ export function mountHexBoard(host: HTMLElement, initial: Position, options: Boa
     const key = cellKey(cell);
     const group = svg('g');
     group.setAttribute('role', 'button');
+    group.setAttribute('aria-pressed', 'false');
     group.setAttribute('tabindex', key === '0,0' ? '0' : '-1');
     group.dataset.cell = key;
     const tile = svg('polygon');
@@ -452,7 +480,12 @@ export function mountHexBoard(host: HTMLElement, initial: Position, options: Boa
     dot.setAttribute('r', '6');
     dot.classList.add('hex-board__marker');
     group.append(tile, image, dot);
-    views.set(key, { group, image });
+    views.set(key, {
+      group,
+      image,
+      coordinate: options.cellLabel?.(key) ?? glinskiCoordinate(key),
+      flags: 0,
+    });
     group.addEventListener('focus', () => {
       board.querySelector('[tabindex="0"]')?.setAttribute('tabindex', '-1');
       group.setAttribute('tabindex', '0');
@@ -543,6 +576,7 @@ export function mountHexBoard(host: HTMLElement, initial: Position, options: Boa
   board.append(drawing.layer);
   if (options.draggable) board.append(ghost);
   host.append(board);
+  positionCells();
   render();
 
   return {
@@ -554,7 +588,9 @@ export function mountHexBoard(host: HTMLElement, initial: Position, options: Boa
       render();
     },
     setOrientation(next: Color) {
+      if (orientation === next) return;
       orientation = next;
+      positionCells();
       if (coordinateMode !== 'hidden') drawCoordinates(coordinates, orientation, coordinateMode);
       render();
       if (options.guides) drawGuides();

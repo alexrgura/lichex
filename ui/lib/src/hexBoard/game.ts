@@ -66,3 +66,14 @@ export function needsPromotion(position: RoundPosition, move: Move): boolean {
   const [q, r] = move.to.split(',').map(Number);
   return !contains({ q: q + (piece.color === 'white' ? 1 : -1), r });
 }
+
+export function movePreview(position: RoundPosition, move: RecordedMove): Position {
+  const board = boardPosition(position);
+  const pieces = new Map(board.pieces);
+  const piece = pieces.get(move.from);
+  if (!piece) return board;
+  pieces.delete(move.from);
+  if (piece.role === 'pawn' && position.enPassant?.to === move.to) pieces.delete(position.enPassant.pawn);
+  pieces.set(move.to, move.promotion ? { ...piece, role: move.promotion } : piece);
+  return { ...board, pieces, lastMove: move };
+}
