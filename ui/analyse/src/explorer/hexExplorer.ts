@@ -113,7 +113,6 @@ export class HexExplorer {
       (name || i18n.site.anonymous) + (rating ? ` (${rating})` : '');
     const title = hl('div.explorer-title', [
       hl('span.active', i18n.site.openingExplorer),
-      hl('a', { attrs: { href: '/games/search?perf=21' } }, i18n.site.database),
       hl('button.fbt.toconf', {
         attrs: {
           'aria-label': this.configuring ? 'Close configuration' : 'Open configuration',
