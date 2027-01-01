@@ -2,7 +2,8 @@ package lila.app.hex
 
 import play.api.libs.json.{ JsObject, Json }
 
-import lila.app.{ *, given }
+import lila.app.*
+import lila.rating.Perf.given
 import lila.core.hex.{ Glinski, HexFen }
 import lila.db.dsl.*
 
@@ -10,7 +11,7 @@ object HexExplorer:
   case class Player(name: Option[String], rating: Option[Int])
   case class Game(
       id: String, white: Player, black: Player, winner: Option[String],
-      date: Option[Instant], ply: Option[Int], san: Option[String]
+      date: Option[Instant], ply: Option[Int], san: Option[String], speed: Option[String]
   ):
     def result = winner.fold("½–½")(side => if side == "white" then "1–0" else "0–1")
     def url = s"/hex/game/$id/analysis" + ply.fold("")(p => s"#$p")
@@ -18,8 +19,21 @@ object HexExplorer:
   given play.api.libs.json.OWrites[Player] = Json.writes[Player]
   given play.api.libs.json.OWrites[Game] = Json.writes[Game]
 
+  val speeds = List(chess.Speed.Bullet, chess.Speed.Blitz, chess.Speed.Rapid, chess.Speed.Classical)
+
+  case class Filters(speed: Option[String], minRating: Option[Int], maxRating: Option[Int]):
+    def query: Bdoc =
+      val range = bdoc("$gte" -> minRating, "$lte" -> maxRating)
+      bdoc("explorerSpeed" -> speed) ++
+        (if minRating.isDefined || maxRating.isDefined then bdoc("explorerRating" -> range) else bdoc())
+
+    def params: List[(String, String)] =
+      List("speed" -> speed, "minRating" -> minRating.map(_.toString), "maxRating" -> maxRating.map(_.toString))
+        .flatMap((key, value) => value.map(key -> _))
+
   val publicGames = bdoc(
     "archive.public" -> true,
+    "zeroLevel" -> bdoc("$exists" -> false),
     "archive.status" -> bdoc("$in" -> HexGames.finishedStatuses.toList),
     "moves.0" -> bdoc("$exists" -> true)
   )
@@ -29,8 +43,7 @@ object HexExplorer:
     "archive" -> true,
     "archiveAt" -> true,
     "ratingStart" -> true,
-    "guest" -> true,
-    "zeroLevel" -> true
+    "explorerSpeed" -> true
   )
 
   // The board, turn and usable en passant right determine the position.
@@ -40,6 +53,27 @@ object HexExplorer:
       Glinski.destinations(position).exists: (from, targets) =>
         position.pieces(from).role == "pawn" && targets.contains(ep.to)
     HexFen.State(position.copy(enPassant = ep), 0, 1).fen.stripSuffix(" 0 1")
+
+  val indexFields = bdoc(
+    "moves" -> true, "initialFen" -> true, "revision" -> true, "clock" -> true,
+    "ratingStart" -> true, "explorerIndexed" -> true
+  )
+
+  def metadata(game: Bdoc): Bdoc =
+    val speed = for
+      clock <- game.getAsOpt[Bdoc]("clock")
+      limit <- clock.getAsOpt[Long]("initial")
+      increment <- clock.getAsOpt[Long]("increment")
+    yield chess.Speed(chess.Clock.Config(
+      chess.Clock.LimitSeconds((limit / 1000).toInt),
+      chess.Clock.IncrementSeconds((increment / 1000).toInt)
+    )).key.value
+    val average = for
+      ratings <- game.getAsOpt[Bdoc]("ratingStart")
+      white <- ratings.getAsOpt[lila.core.perf.Perf]("white")
+      black <- ratings.getAsOpt[lila.core.perf.Perf]("black")
+    yield (white.intRating.value + black.intRating.value) / 2
+    bdoc("explorerMetadata" -> true, "explorerSpeed" -> speed, "explorerRating" -> average)
 
   def index(game: Bdoc): Bdoc =
     import Glinski.given
@@ -67,10 +101,10 @@ object HexExplorer:
     }
     bdoc("explorerIndexed" -> true, "explorer" -> entries.values.toList)
 
-  def moves(games: Coll, fen: String)(using Executor): Fu[List[JsObject]] =
+  def moves(games: Coll, fen: String, filters: Bdoc)(using Executor): Fu[List[JsObject]] =
     games.aggregateList(512): framework =>
       import framework.*
-      Match(publicGames ++ bdoc("explorer.fen" -> fen)) -> List(
+      Match(publicGames ++ filters ++ bdoc("explorer.fen" -> fen)) -> List(
         Project(bdoc(
           "entry" -> bdoc("$first" -> bdoc("$filter" ->
             bdoc("input" -> "$explorer", "as" -> "entry", "cond" -> bdoc("$eq" -> barr("$$entry.fen", fen))))),

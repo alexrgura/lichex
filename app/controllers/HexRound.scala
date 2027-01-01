@@ -183,7 +183,16 @@ final class HexRound(env: Env) extends LilaController(env):
       "enPassantOptions" -> legal.toList.flatMap(s => HexFen.enPassantOptions(s.position))
     )
 
+  private def explorerFilters(using Context) =
+    def rating(key: String) = get(key).flatMap(_.toIntOption).filter(_ >= 0)
+    HexExplorer.Filters(
+      get("speed").filter(key => HexExplorer.speeds.exists(_.key.value == key)),
+      rating("minRating"),
+      rating("maxRating")
+    )
+
   private def archive = Open:
+    val filters = explorerFilters
     val before = get("before").filter(_.matches("[0-9a-f]{32}"))
     before.traverse(id =>
       games.find(HexExplorer.publicGames ++ bid(id), bdoc("archiveAt" -> true).some).one[Bdoc]
@@ -194,10 +203,11 @@ final class HexRound(env: Env) extends LilaController(env):
           bdoc("archiveAt" -> date, "_id" -> bdoc("$lt" -> id))
         ))
         case _ => bdoc()
-      recentGames(filter, HexExplorer.summaryFields, 31).flatMap: docs =>
+      recentGames(filter ++ filters.query, HexExplorer.summaryFields, 31).flatMap: docs =>
         Ok.page(views.hexRound.archive(
           docs.take(30).flatMap(gameSummary),
-          docs.lift(30).flatMap(_ => docs.lift(29)).flatMap(_.getAsOpt[String]("_id"))
+          docs.lift(30).flatMap(_ => docs.lift(29)).flatMap(_.getAsOpt[String]("_id")),
+          filters
         ))
 
   private def recentGames(filter: Bdoc, projection: Bdoc, count: Int) =
@@ -214,20 +224,20 @@ final class HexRound(env: Env) extends LilaController(env):
       def player(color: chess.Color) =
         val rating = ratings.flatMap(_.getAsOpt[lila.core.perf.Perf](color.name)).map(_.intRating.value)
         val name = players(color).map(env.user.lightUserApi.syncFallback(_).name.value)
-          .orElse(doc.getAsOpt[Int]("zeroLevel").filter(_ => doc.getAsOpt[String]("guest").contains(color.name)).map(_ => "HexChess Zero"))
         HexExplorer.Player(name, rating)
       val entry = doc.getAsOpt[List[Bdoc]]("explorer").flatMap(_.headOption)
       HexExplorer.Game(id, player(chess.Color.White), player(chess.Color.Black),
         archive.getAsOpt[String]("winner"), archive.getAsOpt[Instant]("finishedAt").orElse(doc.getAsOpt[Instant]("archiveAt")),
-        entry.flatMap(_.getAsOpt[Int]("ply")), entry.flatMap(_.getAsOpt[String]("san")))
+        entry.flatMap(_.getAsOpt[Int]("ply")), entry.flatMap(_.getAsOpt[String]("san")), doc.getAsOpt[String]("explorerSpeed"))
 
   private def openingExplorer = Open:
     get("fen").flatMap(HexFen.read) match
       case None => fuccess(BadRequest("Invalid Gliński FEN"))
       case Some(state) =>
         val fen = HexExplorer.key(state.position)
-        HexExplorer.moves(games, fen).zip(
-          recentGames(bdoc("explorer.fen" -> fen), HexExplorer.summaryFields ++ bdoc("explorer.$" -> true), 12)
+        val filters = explorerFilters.query
+        HexExplorer.moves(games, fen, filters).zip(
+          recentGames(filters ++ bdoc("explorer.fen" -> fen), HexExplorer.summaryFields ++ bdoc("explorer.$" -> true), 12)
         ).map: (moves, docs) =>
           noStore(Ok(Json.obj("moves" -> moves, "recentGames" -> docs.flatMap(gameSummary))))
 
@@ -490,12 +500,14 @@ final class HexRound(env: Env) extends LilaController(env):
 
   if hexEnabled then
     lila.common.LilaScheduler("HexOpeningExplorer", _.Every(4.seconds), _.AtMost(20.seconds), _.Delay(5.seconds)):
-      games.find(HexExplorer.publicGames ++ bdoc("explorerIndexed" -> bdoc("$ne" -> true)),
-        bdoc("moves" -> true, "initialFen" -> true, "revision" -> true).some
+      games.find(HexExplorer.publicGames ++ bdoc("explorerMetadata" -> bdoc("$ne" -> true)),
+        HexExplorer.indexFields.some
       ).cursor[Bdoc]().list(25).flatMap(_.sequentially { doc =>
+        val fields = HexExplorer.metadata(doc) ++
+          (if doc.getAsOpt[Boolean]("explorerIndexed").contains(true) then bdoc() else HexExplorer.index(doc))
         games.update.one(
           bdoc("_id" -> doc.getAsOpt[String]("_id").get, "revision" -> doc.getAsOpt[Int]("revision")),
-          bdoc("$set" -> HexExplorer.index(doc))
+          bdoc("$set" -> fields)
         ).void
       }).void
 

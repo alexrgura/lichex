@@ -139,27 +139,51 @@ object hexRound:
       .flag(_.zoom):
         main(id := "board-editor")
 
-  def archive(games: List[lila.app.hex.HexExplorer.Game], next: Option[String])(using Context) =
+  def archive(
+      games: List[lila.app.hex.HexExplorer.Game],
+      next: Option[String],
+      filters: lila.app.hex.HexExplorer.Filters
+  )(using Context) =
+    def speedName(key: String) = lila.core.perf.PerfKey(key).fold(key)(lila.rating.PerfType(_).trans)
+    val speedOptions = lila.app.hex.HexExplorer.speeds.map(_.key.value)
     Page(s"${PerfType.Glinski.trans} • ${trans.site.database.txt()}")
       .flag(_.noRobots):
         main(cls := "box box-pad page-small")(
           h1(s"${PerfType.Glinski.trans} • ${trans.site.database.txt()}"),
           p(a(href := "/hex/analysis")(trans.site.openingExplorer())),
+          st.form(action := "/hex/games", method := "get")(
+            label(trans.site.timeControl(), " ", select(name := "speed")(
+              option(value := "")("—"),
+              speedOptions.map(key =>
+                option(value := key, filters.speed.contains(key).option(selected := ""))(speedName(key))
+              )
+            )),
+            " ",
+            fieldset(
+              legend(trans.site.rating(), " · ", trans.search.ratingExplanation()),
+              label(trans.search.from(), " ", input(tpe := "number", name := "minRating", min := 0, value := filters.minRating)),
+              " ",
+              label(trans.search.to(), " ", input(tpe := "number", name := "maxRating", min := 0, value := filters.maxRating))
+            ),
+            button(cls := "button", tpe := "submit")(trans.search.search()),
+            " ", a(href := "/hex/games")(trans.site.reset())
+          ),
           if games.isEmpty then p(trans.site.noGameFound())
           else table(cls := "slist")(
-            thead(tr(th(trans.site.white()), th(trans.site.black()), th(trans.site.whiteDrawBlack()), th(trans.search.date()))),
+            thead(tr(th(trans.site.white()), th(trans.site.black()), th(trans.site.timeControl()), th(trans.search.result()), th(trans.search.date()))),
             tbody(games.map { game =>
               def player(p: lila.app.hex.HexExplorer.Player) =
                 frag(p.name.fold[Frag](trans.site.anonymous())(name => frag(name)), p.rating.map(r => s" ($r)"))
               tr(
                 td(player(game.white)),
                 td(player(game.black)),
+                td(game.speed.map(speedName)),
                 td(a(href := game.url)(game.result)),
                 td(game.date.filter(_ != java.time.Instant.EPOCH).map(showDate))
               )
             })
           ),
-          next.map(id => p(a(cls := "button button-metal", href := s"/hex/games?before=$id")(trans.site.next())))
+          next.map(id => p(a(cls := "button button-metal", href := ("/hex/games?" + (("before" -> id) :: filters.params).map((k, v) => s"$k=$v").mkString("&")))(trans.site.next())))
         )
 
   def analysis(
@@ -173,7 +197,7 @@ object hexRound:
       .css("analyse.free", "analyse.hex")
       .js(Esm("analyse.hex"))
       .csp(_.withWebAssembly)
-      .i18n(_.study)
+      .i18n(_.study, _.search)
       .flag(_.noRobots)
       .flag(_.zoom):
         main(

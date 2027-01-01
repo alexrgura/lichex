@@ -1,9 +1,10 @@
 import { cellKey, cells, glinskiCoordinate, type Role } from 'lib/hexBoard/board';
 import type { RecordedMove } from 'lib/hexBoard/game';
 import { numberFormat } from 'lib/i18n';
-import { bind, hl, type VNode } from 'lib/view';
+import { bind, bindSubmit, hl, type VNode } from 'lib/view';
 import { json, url } from 'lib/xhr';
 
+import { broadcastsSpeeds } from './explorerConfig';
 import { resultBar } from './explorerView';
 import type { OpeningMoveStats } from './interfaces';
 
@@ -41,6 +42,9 @@ export class HexExplorer {
   enabled = false;
   private request?: AbortController;
   private key?: string;
+  private fen?: string;
+  private filters: Record<string, string> = {};
+  private configuring = false;
   private data?: Data;
   private failed = false;
   private cache = new Map<string, Data>();
@@ -51,7 +55,8 @@ export class HexExplorer {
   ) {}
 
   update(fen?: string): void {
-    const key = this.enabled ? fen?.split(' ').slice(0, 3).join(' ') : undefined;
+    this.fen = fen;
+    const key = this.enabled && fen ? JSON.stringify([fen.split(' ').slice(0, 3), this.filters]) : undefined;
     if (key === this.key && !this.failed) return;
     this.request?.abort();
     this.key = key;
@@ -61,7 +66,7 @@ export class HexExplorer {
     if (!key || this.data) return;
     const request = new AbortController();
     this.request = request;
-    void json<Data>(url('/hex/explorer/lichess', { fen }), { signal: request.signal }).then(
+    void json<Data>(url('/hex/explorer/lichess', { fen, ...this.filters }), { signal: request.signal }).then(
       data => {
         if (request.signal.aborted) return;
         if (this.cache.size >= 64) this.cache.delete(this.cache.keys().next().value!);
@@ -77,6 +82,49 @@ export class HexExplorer {
     );
   }
 
+  private filterForm(): VNode {
+    return hl(
+      'form',
+      {
+        hook: bindSubmit(event => {
+          this.filters = Object.fromEntries(
+            [...new FormData(event.currentTarget as HTMLFormElement)]
+              .filter(([, value]) => !!value)
+              .map(([key, value]) => [key, String(value)]),
+          );
+          this.configuring = false;
+          this.update(this.fen);
+          this.redraw();
+        }),
+      },
+      [
+        hl('label', [
+          i18n.site.timeControl,
+          hl('select', { attrs: { name: 'speed' } }, [
+            hl('option', { attrs: { value: '' } }, '—'),
+            ...broadcastsSpeeds.map(speed =>
+              hl(
+                'option',
+                { attrs: { value: speed, selected: this.filters.speed === speed } },
+                i18n.site[speed],
+              ),
+            ),
+          ]),
+        ]),
+        hl('fieldset', [
+          hl('legend', i18n.search.ratingExplanation),
+          ...(['minRating', 'maxRating'] as const).map((key, index) =>
+            hl('label', [
+              index ? i18n.search.to : i18n.search.from,
+              hl('input', { attrs: { type: 'number', name: key, min: 0, value: this.filters[key] ?? '' } }),
+            ]),
+          ),
+        ]),
+        hl('button.button.button-thin', { attrs: { type: 'submit' } }, i18n.site.apply),
+      ],
+    );
+  }
+
   view(): VNode {
     if (!this.enabled) return hl('div', { attrs: { hidden: true } });
     const { data } = this;
@@ -88,8 +136,20 @@ export class HexExplorer {
       hl('div.overlay'),
       hl('div.explorer-title', [
         hl('span', i18n.site.openingExplorer),
-        hl('a', { attrs: { href: '/hex/games' } }, i18n.site.database),
+        hl('a', { attrs: { href: url('/hex/games', this.filters) } }, i18n.site.database),
+        hl(
+          'button.toconf',
+          {
+            attrs: { type: 'button', 'aria-expanded': this.configuring },
+            hook: bind('click', () => {
+              this.configuring = !this.configuring;
+              this.redraw();
+            }),
+          },
+          i18n.site.filterGames,
+        ),
       ]),
+      this.configuring && this.filterForm(),
       this.failed && hl('p', { attrs: { role: 'status' } }, 'Could not load the opening explorer.'),
       data && !total && !data.recentGames.length && hl('p', i18n.site.noGameFound),
       !!total &&

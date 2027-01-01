@@ -401,3 +401,11 @@ db.ranking.createIndex({ perf: 1, rating: -1, expiresAt: -1 }, { partialFilterEx
 db.local_hex_game.createIndex({ "archive.public": 1, archiveAt: -1, _id: -1 });
 db.local_hex_game.createIndex({ "archive.public": 1, "explorer.fen": 1, archiveAt: -1, _id: -1 });
 db.local_hex_game.createIndex({ "archive.public": 1, explorerIndexed: 1 });
+db.local_hex_game.createIndex({ "archive.public": 1, explorerMetadata: 1 });
+db.local_hex_game.createIndex({ "archive.public": 1, explorerSpeed: 1, archiveAt: -1, _id: -1 });
+db.local_hex_game.createIndex({ "archive.public": 1, "explorer.fen": 1, explorerSpeed: 1, explorerRating: 1 });
+db.local_hex_game.createIndex({ "archive.public": 1, explorerRating: 1 });
+db.local_hex_game.updateMany(
+  { zeroLevel: { $exists: true }, explorerIndexed: true },
+  { $unset: { explorer: "", explorerIndexed: "" } }
+);
