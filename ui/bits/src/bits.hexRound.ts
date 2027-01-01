@@ -36,6 +36,7 @@ import { licon } from 'lib/licon';
 import notify from 'lib/notification';
 import { AutoQueen, ShowClockTenths } from 'lib/prefs';
 import { pubsub } from 'lib/pubsub';
+import { wsConnect } from 'lib/socket';
 import { storage } from 'lib/storage';
 import { bind, hl, mountApp } from 'lib/view';
 import { profileUrl, ratingDiff, userLinkData } from 'lib/view/userLink';
@@ -130,9 +131,16 @@ function gameResult(state: GameState): { score: string; text: string } | undefin
   return { score, text };
 }
 
-async function request(path: string, method: string, seat?: string, body?: object): Promise<Response> {
+async function request(
+  path: string,
+  method: string,
+  seat?: string,
+  body?: object,
+  subscribe = false,
+): Promise<Response> {
   const headers = new Headers({ 'X-Requested-With': 'XMLHttpRequest' });
   if (seat) headers.set('X-Hex-Seat', seat);
+  if (subscribe) headers.set('X-Hex-Sri', site.sri);
   if (body) headers.set('Content-Type', 'application/json');
   const response = await fetch(path, { method, headers, body: body ? JSON.stringify(body) : undefined });
   if (!response.ok) throw new Error((await response.text()) || `Request failed (${response.status})`);
@@ -164,6 +172,36 @@ function readSeat(id: string): string | undefined {
   return sessionStorage.getItem(hexSeatKey(id)) ?? undefined;
 }
 
+// The shared socket handles reconnection and heartbeat. Pushes invalidate the
+// snapshot; seat-protected state and move validation stay on the round endpoints.
+function connectRoundUpdates(id: string, refresh: () => Promise<void>): void {
+  let online = false;
+  let elapsed = 0;
+  pubsub.on('socket.open', () => {
+    online = true;
+    elapsed = 0;
+    void refresh();
+  });
+  pubsub.on('socket.close', () => {
+    online = false;
+    void refresh();
+  });
+  wsConnect('/socket/v5', false, {
+    events: {
+      hexRound: data => {
+        if (data === id) void refresh();
+        return true;
+      },
+    },
+  });
+  window.setInterval(() => {
+    elapsed++;
+    if (online && elapsed < 4) return;
+    elapsed = 0;
+    void refresh();
+  }, 900);
+}
+
 function setupWaiting(id: string, status: HTMLElement, root: HTMLElement): void {
   const endpoint = `/hex/games/${id}`;
   const token = readSeat(id);
@@ -176,16 +214,22 @@ function setupWaiting(id: string, status: HTMLElement, root: HTMLElement): void 
   const title = root.querySelector<HTMLElement>('#hex-challenge-title')!;
   const color = root.querySelector<HTMLElement>('#hex-challenge-color')!;
   let refreshing = false;
+  let refreshPending = false;
+  let finished = false;
 
-  const timer = window.setInterval(() => void refresh(), 1000);
+  connectRoundUpdates(id, refresh);
 
   async function refresh(): Promise<void> {
-    if (refreshing) return;
+    if (finished) return;
+    if (refreshing) {
+      refreshPending = true;
+      return;
+    }
     refreshing = true;
     try {
-      const state = (await (await request(endpoint, 'GET', token)).json()) as GameState;
+      const state = (await (await request(endpoint, 'GET', token, undefined, true)).json()) as GameState;
       if (state.status === 'cancelled') {
-        clearInterval(timer);
+        finished = true;
         title.textContent = 'Challenge canceled';
         hostPanel.hidden = cancelPanel.hidden = acceptPanel.hidden = true;
         root.querySelector<HTMLElement>('#hex-challenge-cancelled')!.hidden = false;
@@ -193,7 +237,7 @@ function setupWaiting(id: string, status: HTMLElement, root: HTMLElement): void 
         return;
       }
       if (state.status !== 'waiting') {
-        clearInterval(timer);
+        finished = true;
         location.reload();
         return;
       }
@@ -222,6 +266,10 @@ function setupWaiting(id: string, status: HTMLElement, root: HTMLElement): void 
       status.textContent = 'Reconnecting to the challenge…';
     } finally {
       refreshing = false;
+      if (refreshPending) {
+        refreshPending = false;
+        void refresh();
+      }
     }
   }
 
@@ -843,7 +891,7 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
 
   async function fetchState(): Promise<void> {
     try {
-      const next = (await (await request(endpoint, 'GET', token)).json()) as GameState;
+      const next = (await (await request(endpoint, 'GET', token, undefined, true)).json()) as GameState;
       if (state && next.revision < state.revision) return;
       if (state && !state.rematch && next.rematch) return openRematch(next.rematch);
       const first = !state;
@@ -987,7 +1035,7 @@ function setupGame(id: string, status: HTMLElement, root: HTMLElement): void {
 
   storage.make('reload-round-tabs').listen(site.reload);
   void refresh();
-  window.setInterval(() => void refresh(), 900);
+  connectRoundUpdates(id, refreshAfterAction);
   window.setInterval(() => void refreshSpectators(), 3000);
   window.setInterval(() => {
     if (firstMoveDeadline !== undefined) redrawExpiration();

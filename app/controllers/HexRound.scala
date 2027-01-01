@@ -49,6 +49,31 @@ final class HexRound(env: Env) extends LilaController(env):
     .maximumSize(2048)
     .build[String, Map[String, (Option[UserId], Long)]]()
 
+  private val roundSubscribers = Caffeine.newBuilder()
+    .expireAfterWrite(java.time.Duration.ofSeconds(30))
+    .maximumSize(4096)
+    .build[String, Map[String, Long]]()
+
+  private def subscribeRound(id: String)(using Context): Unit =
+    req.headers.get("X-Hex-Sri").filter(_.matches("[a-zA-Z0-9_-]{1,32}")).foreach: sri =>
+      val now = nowMillis
+      roundSubscribers.asMap.compute(id, (_, previous) =>
+        val live = Option(previous).getOrElse(Map.empty).filter((_, expiry) => expiry > now)
+        if live.size < 512 || live.contains(sri) then live.updated(sri, now + 15_000) else live
+      )
+      ()
+
+  private def roundChanged(id: String): Unit =
+    Option(roundSubscribers.getIfPresent(id)).foreach: subscribers =>
+      val now = nowMillis
+      val recipients = subscribers.iterator.collect { case (sri, expiry) if expiry > now => sri }.toList
+      if recipients.nonEmpty then
+        lila.common.Bus.pub(lila.core.socket.remote.TellSrisOut(recipients, Json.obj("t" -> "hexRound", "d" -> id)))
+
+  private def changed(id: String, result: Result): Result =
+    roundChanged(id)
+    result
+
   private val watcherChatPath = "/hex/games/([0-9a-f]{32})/spectator-chat".r
   private val statePath = "/hex/games/([0-9a-f]{32})".r
   private val replayPath = "/hex/games/([0-9a-f]{32})/replay/([0-9]{1,6})".r
@@ -324,6 +349,7 @@ final class HexRound(env: Env) extends LilaController(env):
         blockedSpectator(doc).flatMap:
           if _ then fuccess(NotFound)
           else
+            subscribeRound(id)
             settleGame(doc).flatMap: settled =>
               val current = if settled then games.find(bid(id)).one[Bdoc].map(_.getOrElse(doc)) else fuccess(doc)
               current.flatMap: game =>
@@ -528,7 +554,8 @@ final class HexRound(env: Env) extends LilaController(env):
                 bdoc("$set" -> (bdoc("joined" -> true) ++ accountFields(players) ++ fields.getOrElse(bdoc())))
               )
             ).map(result =>
-            if result.n == 1 || doc.getAsOpt[Boolean]("joined").contains(true) then NoContent
+            if result.n == 1 then changed(id, NoContent)
+            else if joined(doc) then NoContent
             else Conflict("Challenge is no longer available")
           )
       case Some(_) => fuccess(Forbidden)
@@ -541,7 +568,7 @@ final class HexRound(env: Env) extends LilaController(env):
         games.update.one(
           bdoc("_id" -> id, "joined" -> false, "cancelled" -> bdoc("$ne" -> true)),
           bset("cancelled" -> true)
-        ).map(result => if result.n == 1 then NoContent else Conflict("Challenge is no longer available"))
+        ).map(result => if result.n == 1 then changed(id, NoContent) else Conflict("Challenge is no longer available"))
       case Some(_) => fuccess(Forbidden)
       case None => fuccess(NotFound)
 
@@ -657,7 +684,7 @@ final class HexRound(env: Env) extends LilaController(env):
         games.update.one(
           bdoc("_id" -> id, "revision" -> revision),
           bdoc("$set" -> set, "$unset" -> unset, "$push" -> bdoc("moves" -> history))
-        ).map(outcome => if outcome.n == 1 then NoContent else Conflict("Position changed"))
+        ).map(outcome => if outcome.n == 1 then changed(id, NoContent) else Conflict("Position changed"))
 
   private def chat(id: String) = OpenBodyOf(parse.json(4096)):
     val token = req.headers.get("X-Hex-Seat")
@@ -685,7 +712,7 @@ final class HexRound(env: Env) extends LilaController(env):
                 bdoc("_id" -> id, "$or" -> allowed),
                 bdoc("$set" -> bdoc(field -> now), "$push" -> append)
               ).map { outcome =>
-                if outcome.n == 1 then NoContent else TooManyRequests("Wait a moment before sending another message")
+                if outcome.n == 1 then changed(id, NoContent) else TooManyRequests("Wait a moment before sending another message")
               }
 
   private def gameAction(id: String) = OpenBodyOf(parse.json(4096)):
@@ -733,7 +760,7 @@ final class HexRound(env: Env) extends LilaController(env):
                 val update = if ended.isDefined && ratingDue.isEmpty then
                   patch ++ bdoc("$unset" -> bdoc("ratingDue" -> true))
                 else patch
-                games.update.one(bdoc("_id" -> id, "revision" -> revision), update).map(outcome => if outcome.n == 1 then NoContent else Conflict("Position changed"))
+                games.update.one(bdoc("_id" -> id, "revision" -> revision), update).map(outcome => if outcome.n == 1 then changed(id, NoContent) else Conflict("Position changed"))
 
   private case class TakebackOffer(color: String, targetPly: Int)
 
@@ -771,7 +798,7 @@ final class HexRound(env: Env) extends LilaController(env):
     val bumped = bdoc("revision" -> (revision + 1))
     def save(patch: Bdoc) =
       games.update.one(bdoc("_id" -> id, "revision" -> revision), patch)
-        .map(outcome => if outcome.n == 1 then NoContent else Conflict("Position changed"))
+        .map(outcome => if outcome.n == 1 then changed(id, NoContent) else Conflict("Position changed"))
     readTakebackOffer(doc) match
       case Some(offer) if !accept =>
         save(bdoc(
@@ -842,7 +869,7 @@ final class HexRound(env: Env) extends LilaController(env):
               val clearOffer = bdoc("rematchOffer" -> true)
               def update(fields: Bdoc) =
                 games.update.one(selector, fields)
-                  .map(outcome => if outcome.n == 1 then NoContent else Conflict("Rematch changed"))
+                  .map(outcome => if outcome.n == 1 then changed(id, NoContent) else Conflict("Rematch changed"))
               if !accept.contains(true) then
                 if offer.isEmpty then fuccess(NoContent)
                 else update(bdoc("$set" -> bumped, "$unset" -> clearOffer))
@@ -876,7 +903,7 @@ final class HexRound(env: Env) extends LilaController(env):
                     selector,
                     bdoc("$set" -> (bumped ++ bdoc("rematch" -> link)), "$unset" -> clearOffer)
                   ).flatMap: outcome =>
-                    if outcome.n == 1 then fuccess(rematchResponse(doc, Some(link), color))
+                    if outcome.n == 1 then fuccess(changed(id, rematchResponse(doc, Some(link), color)))
                     else games.delete.one(bid(nextId)).inject(Conflict("Rematch changed"))
 
   private def rematchLink(link: Bdoc, color: String): Option[JsObject] =
