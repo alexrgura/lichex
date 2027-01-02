@@ -89,7 +89,7 @@ case class Chapter(
   def forceVariation(force: Boolean, path: UciPath): Option[Chapter] =
     updateRoot(_.forceVariationAt(force, path))
 
-  def isEmptyInitial = order == 1 && root.children.isEmpty && tags.value.isEmpty
+  def isEmptyInitial = order == 1 && !puzzle.contains(true) && root.children.isEmpty && tags.value.isEmpty
 
   def cloneFor(study: Study) =
     copy(

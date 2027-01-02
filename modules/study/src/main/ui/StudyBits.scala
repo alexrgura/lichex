@@ -24,15 +24,21 @@ final class StudyBits(helpers: Helpers):
 
   def newForm()(using Context) =
     postForm(cls := "new-study", action := routes.Study.create)(
-      select(cls := "form-control", name := "variant", attr("aria-label") := trans.site.variant.txt())(
-        (chess.variant.Variant.list.all.toList.map(v => st.option(value := v.key)(v.name)) :+
-          st.option(value := "glinski")(trans.variant.glinski.txt()))
+      label(cls := "new-study__field")(
+        span(trans.site.variant()),
+        select(cls := "form-control", name := "variant")(
+          chess.variant.Variant.list.all.toList.map(v => st.option(value := v.key)(v.name)),
+          st.option(value := "glinski")(trans.variant.glinski.txt())
+        )
       ),
-      submitButton(
-        cls := "button button-green",
-        dataIcon := Icon.PlusButton,
-        title := trans.study.createStudy.txt()
-      )
+      label(cls := "new-study__field new-study__type")(
+        span("Study type"),
+        select(cls := "form-control", name := "glinskiMode")(
+          st.option(value := "normal")(trans.site.normal()),
+          st.option(value := "puzzle")("Puzzle")
+        )
+      ),
+      submitButton(cls := "button button-green", dataIcon := Icon.PlusButton)(trans.study.createStudy())
     )
 
   def authLinks(activeCls: StudyGroup => AttrPair, order: StudyGroup => StudyOrder)(using Context) =

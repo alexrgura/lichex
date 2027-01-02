@@ -77,7 +77,8 @@ object StudyForm:
         "pgn" -> optional(nonEmptyText.into[PgnStr]),
         "variant" -> optional(of[StudyVariant]),
         "as" -> optional(nonEmptyText),
-        "mode" -> optional(of[ChapterMaker.Mode])
+        "mode" -> optional(of[ChapterMaker.Mode]),
+        "glinskiMode" -> optional(of[ChapterMaker.Mode])
       )(Data.apply)(unapply).verifying(
         "Invalid position",
         data =>
@@ -94,7 +95,8 @@ object StudyForm:
         pgnStr: Option[PgnStr] = None,
         variant: Option[StudyVariant] = None,
         asStr: Option[String] = None,
-        mode: Option[ChapterMaker.Mode] = None
+        mode: Option[ChapterMaker.Mode] = None,
+        glinskiMode: Option[ChapterMaker.Mode] = None
     ):
       def as: As = asStr match
         case None | Some("study") => As.NewStudy
@@ -102,6 +104,10 @@ object StudyForm:
 
       def isNewStudy = as == As.NewStudy
       def isGlinski = variant.contains(StudyVariant.Glinski)
+
+      def chapterMode =
+        glinskiMode.filter(m => isGlinski && (m == ChapterMaker.Mode.Normal || m == ChapterMaker.Mode.Puzzle))
+          .orElse(mode) | ChapterMaker.Mode.Normal
 
       def toChapterData = ChapterMaker.Data(
         name = StudyChapterName(""),
@@ -111,7 +117,7 @@ object StudyForm:
         fen = fen,
         pgn = pgnStr,
         orientation = orientation | ChapterMaker.Orientation.Auto,
-        mode = mode | ChapterMaker.Mode.Normal,
+        mode = chapterMode,
         initial = false
       )
 

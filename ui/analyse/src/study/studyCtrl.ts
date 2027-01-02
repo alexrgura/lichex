@@ -183,6 +183,7 @@ export default class StudyCtrl {
         this.send('editStudy', d);
         if (
           isNew &&
+          !data.chapter.puzzle &&
           data.chapter.setup.variant.key === 'standard' &&
           ctrl.mainline.length === 1 &&
           !data.chapter.setup.fromFen &&

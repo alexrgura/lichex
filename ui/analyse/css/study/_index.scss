@@ -60,32 +60,44 @@ $top-height: 3.2rem;
       height: 100%;
     }
 
-    .list-format .button,
-    .new-study {
+    .list-format .button {
       display: flex;
       align-items: stretch;
-      gap: 0.4em;
     }
 
-    .new-study .form-control {
-      max-width: 15ch;
-    }
+    .new-study {
+      display: flex;
+      flex: 1 0 100%;
+      flex-wrap: wrap;
+      align-items: end;
+      gap: 0.65em;
 
-    .new-study .button {
-      height: $top-height;
-      padding: 0 1em;
-
-      &::before {
-        font-size: 1.5em;
+      &__field {
+        display: flex;
+        flex: 1 1 12rem;
+        flex-direction: column;
+        gap: 0.35em;
+        min-width: 0;
+        max-width: 22rem;
       }
 
-      &.active {
-        background: $c-primary;
+      &__type {
+        display: none;
       }
-    }
 
-    .new-study .button::before {
-      font-size: 1.66em;
+      &:has([name='variant'] option[value='glinski']:checked) .new-study__type {
+        display: flex;
+      }
+
+      select,
+      .button {
+        height: $top-height;
+      }
+
+      select {
+        width: 100%;
+        padding-inline: 0.55em;
+      }
     }
   }
 
