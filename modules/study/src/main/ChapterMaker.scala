@@ -55,7 +55,8 @@ final private class ChapterMaker(
             setup = Chapter.Setup(
               none,
               Variant.default,
-              resolveOrientation(data, root, userId),
+              if data.isPuzzle then data.orientation.resolve.getOrElse(root.color)
+              else resolveOrientation(data, root, userId),
               fromFen = data.fen.isDefined.option(true),
               glinski = true.some
             ),
@@ -64,7 +65,8 @@ final private class ChapterMaker(
             order = order,
             ownerId = userId,
             practice = false,
-            gamebook = false,
+            gamebook = data.isPuzzle,
+            puzzle = data.isPuzzle,
             conceal = none
           ))
     else data.pgn.filter(_.value.trim.nonEmpty) match

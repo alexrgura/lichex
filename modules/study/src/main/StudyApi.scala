@@ -682,8 +682,8 @@ final class StudyApi(
           val newChapter = chapter.copy(
             name = Chapter.fixName(data.name),
             practice = (!chapter.setup.isGlinski && data.isPractice).option(true),
-            gamebook = (!chapter.setup.isGlinski && data.isGamebook).option(true),
-            puzzle = (!chapter.setup.isGlinski && data.isPuzzle).option(true),
+            gamebook = (data.isPuzzle || (!chapter.setup.isGlinski && data.isGamebook)).option(true),
+            puzzle = data.isPuzzle.option(true),
             conceal = (chapter.conceal, !chapter.setup.isGlinski && data.isConceal) match
               case (None, true) => chapter.root.ply.some
               case (Some(_), false) => None

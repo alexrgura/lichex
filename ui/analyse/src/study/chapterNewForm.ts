@@ -518,17 +518,20 @@ export class StudyChapterNewForm {
                   }),
                 ]),
               ]),
-            div(
-              '.form-group',
-              { class: { none: this.isBroadcast || this.selectedVariant() === 'glinski' } },
-              [
-                label('.form-label', { for: 'chapter-mode' }, i18n.study.analysisMode),
-                select(
-                  '#chapter-mode.form-control',
-                  modeChoices.map(c => option(c[0], mode)(c[1])),
-                ),
-              ],
-            ),
+            div('.form-group', { class: { none: this.isBroadcast } }, [
+              label('.form-label', { for: 'chapter-mode' }, i18n.study.analysisMode),
+              select(
+                '#chapter-mode.form-control',
+                modeChoices
+                  .filter(
+                    ([key]) =>
+                      !(!gameOrPgn && this.selectedVariant() === 'glinski') ||
+                      key === 'normal' ||
+                      key === 'puzzle',
+                  )
+                  .map(c => option(c[0], mode)(c[1])),
+              ),
+            ]),
             div('.form-actions.single', [
               button(
                 '.button',

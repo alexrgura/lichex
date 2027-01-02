@@ -143,11 +143,13 @@ function viewLoaded(ctrl: StudyChapterEditForm, data: StudyChapterConfig): VNode
           COLORS.map(color => option(color, data.orientation || '')(i18n.site[color])),
         ),
       ]),
-      div('.form-group.form-half', { class: { none: ctrl.isBroadcast || !!data.glinski } }, [
+      div('.form-group.form-half', { class: { none: ctrl.isBroadcast } }, [
         label('.form-label', { for: 'chapter-mode' }, i18n.study.analysisMode),
         select(
           '#chapter-mode.form-control',
-          modeChoices.map(c => option(c[0], mode)(c[1])),
+          modeChoices
+            .filter(([key]) => !!!data.glinski || key === 'normal' || key === 'puzzle')
+            .map(c => option(c[0], mode)(c[1])),
         ),
       ]),
     ]),

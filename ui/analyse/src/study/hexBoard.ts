@@ -43,12 +43,18 @@ function mount(host: HTMLElement, ctrl: AnalyseCtrl) {
   let request: AbortController | undefined;
   let orientation = ctrl.bottomColor();
   let coordinateMode = boardCoordinates();
+  let movable = false;
   const promotion = mountHexPromotion(host);
   const empty = { pieces: new Map(), destinations: new Map() };
   const status = document.createElement('p');
   status.setAttribute('role', 'status');
   status.className = 'hex-study-board__status';
   host.append(status);
+
+  function canPlay() {
+    const lesson = ctrl.gamebookPlay();
+    return !lesson || (lesson.state.feedback === 'play' && lesson.isMyMove());
+  }
 
   function renderPosition() {
     if (!position) return;
@@ -58,8 +64,9 @@ function mount(host: HTMLElement, ctrl: AnalyseCtrl) {
           key => pieces[key].color === turn && pieces[key].role === 'king',
         )
       : undefined;
+    movable = canPlay();
     board.setPosition({
-      ...boardPosition(position.position, position.destinations),
+      ...boardPosition(position.position, movable ? position.destinations : {}),
       lastMove: lastMove(current?.hexMove),
       check: king,
     });
@@ -72,7 +79,7 @@ function mount(host: HTMLElement, ctrl: AnalyseCtrl) {
   }
 
   async function play(move: RecordedMove) {
-    if (!position || ctrl.node !== current || !ctrl.study) return;
+    if (!position || ctrl.node !== current || !ctrl.study || !canPlay()) return;
     if (!move.promotion && needsPromotion(position.position, move)) {
       board.setPosition(promotionPreview(boardPosition(position.position, position.destinations), move));
       promotion.show(
@@ -138,7 +145,13 @@ function mount(host: HTMLElement, ctrl: AnalyseCtrl) {
       board.setOrientation(color);
       renderPosition();
     }
-    if (current === ctrl.node) return;
+    if (current === ctrl.node) {
+      if (movable !== canPlay()) {
+        promotion.dismiss();
+        renderPosition();
+      }
+      return;
+    }
     current = ctrl.node;
     request?.abort();
     request = new AbortController();
