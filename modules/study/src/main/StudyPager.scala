@@ -67,6 +67,37 @@ final class StudyPager(
         yield pager.withCurrentPageResults(extra ++ pager.currentPageResults)
       else fuccess(pager)
 
+  def puzzles(order: StudyOrder, page: Int, query: String)(using Option[Me])(using
+      format: StudyFormat
+  ): Fu[Paginator[Study.WithChaptersAndLiked]] =
+    val size = if format.compact then maxPerPageCompact else maxPerPage
+    val queryFilter = query.nonEmpty.so:
+      bdoc("name" -> bdoc("$regex" -> java.util.regex.Pattern.quote(query), "$options" -> "i"))
+    chapterRepo.coll: chapters =>
+      chapters.aggregateOne(allowDiskUse = true): framework =>
+        import framework.*
+        Match(bdoc("puzzle" -> true, "gamebook" -> true)) -> List(
+          PipelineOperator(bdoc("$group" -> bdoc("_id" -> "$studyId"))),
+          PipelineOperator(lookup.simple(studyRepo.coll.name, "study", "_id", "_id", Nil)),
+          UnwindField("study"),
+          ReplaceRootField("study"),
+          Match(selectPublicFeaturable ++ studyRepo.selectNotBroadcast ++ queryFilter),
+          Facet(List(
+            "studies" -> List(
+              PipelineOperator(bdoc("$sort" -> (studySort(order) ++ bdoc("_id" -> 1)))),
+              Skip((page - 1) * size.value),
+              Limit(size.value),
+              Project(studyRepo.projection)
+            ),
+            "total" -> List(PipelineOperator(bdoc("$count" -> "count")))
+          ))
+        )
+      .flatMap: result =>
+        val studies = result.flatMap(_.getAsOpt[List[Study]]("studies")).getOrElse(Nil)
+        val total = result.flatMap(_.getAsOpt[List[Bdoc]]("total")).flatMap(_.headOption)
+          .flatMap(_.getAsOpt[Int]("count")).getOrElse(0)
+        withChaptersAndLiking()(studies).map(Paginator.fromResults(_, total, page, size))
+
   def byOwner(owner: User, order: StudyOrder, page: Int)(using Option[Me], StudyFormat) =
     paginator(
       selectOwnerId(owner.id) ++ accessSelect(trash = true),
@@ -138,18 +169,7 @@ final class StudyPager(
         collection = coll,
         selector = selector ++ selector.contains("topics").not.so(bdoc("topics".neq("Broadcast"))),
         projection = studyRepo.projection.some,
-        sort = order match
-          case StudyOrder.hot => sort.desc("rank")
-          case StudyOrder.newest => sort.desc("createdAt")
-          case StudyOrder.oldest => sort.asc("createdAt")
-          case StudyOrder.updated => sort.desc("updatedAt")
-          case StudyOrder.popular => sort.desc("likes")
-          case StudyOrder.alphabetical => sort.asc("name")
-          // mine filter for topic view
-          case StudyOrder.mine => sort.desc("rank")
-          // relevant not used here
-          case StudyOrder.relevant => sort.desc("rank")
-        ,
+        sort = studySort(order),
         hint = hint
       ).mapFutureList(withChaptersAndLiking())
       Paginator(
@@ -157,6 +177,14 @@ final class StudyPager(
         currentPage = page,
         maxPerPage = if format.compact then maxPerPageCompact else maxPerPage
       )
+
+  private def studySort(order: StudyOrder): Bdoc = order match
+    case StudyOrder.hot | StudyOrder.mine | StudyOrder.relevant => sort.desc("rank")
+    case StudyOrder.newest => sort.desc("createdAt")
+    case StudyOrder.oldest => sort.asc("createdAt")
+    case StudyOrder.updated => sort.desc("updatedAt")
+    case StudyOrder.popular => sort.desc("likes")
+    case StudyOrder.alphabetical => sort.asc("name")
 
   def withChaptersAndLiking(
       nbChaptersPerStudy: Int = defaultNbChaptersPerStudy

@@ -237,6 +237,7 @@ POST  /analysis/review                 controllers.Analyse.reviewXhr
 GET   /study                           controllers.Study.allDefault(page: Int ?= 1)
 GET   /study/staff-picks               controllers.Study.staffPicks
 POST  /study/staff-picks               controllers.Study.staffPicksPost
+GET   /study/puzzles                   controllers.Study.puzzles(page: Int ?= 1, order: Option[StudyOrder] ?= None, q: String ?= "")
 GET   /study/all/:order                controllers.Study.all(order: StudyOrder, page: Int ?= 1)
 GET   /study/mine/:order               controllers.Study.mine(order: StudyOrder, page: Int ?= 1)
 GET   /study/member/:order             controllers.Study.mineMember(order: StudyOrder, page: Int ?= 1)

@@ -21,8 +21,21 @@ final class StudyListUi(helpers: Helpers, bits: StudyBits):
       order = order,
       pag = pag,
       searchFilter = "",
-      url = routes.Study.all(_)
+      url = routes.Study.all(_),
+      puzzleFilter = Some(false)
     ).hrefLangs(lila.ui.LangPath(routes.Study.allDefault()))
+
+  def puzzles(pag: Paginator[WithChaptersAndLiked], order: StudyOrder, query: String)(using Context) =
+    page(
+      title = "Puzzle studies",
+      active = StudyGroup.all,
+      order = order,
+      pag = pag,
+      searchFilter = query,
+      url = o => routes.Study.puzzles(1, o.some, query),
+      searchAction = routes.Study.puzzles(),
+      puzzleFilter = Some(true)
+    )
 
   def byOwner(
       pag: Paginator[WithChaptersAndLiked],
@@ -154,7 +167,9 @@ final class StudyListUi(helpers: Helpers, bits: StudyBits):
       pag: Paginator[WithChaptersAndLiked],
       url: StudyOrder => Call,
       searchFilter: String,
-      topics: Option[StudyTopics] = None
+      topics: Option[StudyTopics] = None,
+      searchAction: Call = routes.Study.search(),
+      puzzleFilter: Option[Boolean] = None
   )(using Context): Page =
     Page(title)
       .css("analyse.study.index")
@@ -163,8 +178,14 @@ final class StudyListUi(helpers: Helpers, bits: StudyBits):
           menu(active, Some(order), topics.so(_.value)),
           main(cls := "page-menu__content study-index box")(
             div(cls := "box__top")(
-              searchForm(title, s"$searchFilter${searchFilter.nonEmpty.so(" ")}", order),
+              searchForm(title, s"$searchFilter${searchFilter.nonEmpty.so(" ")}", order, searchAction),
               bits.orderSelect(order, active, url),
+              puzzleFilter.map { enabled =>
+                a(
+                  cls := List("button" -> true, "button-empty" -> !enabled, "active" -> enabled),
+                  href := (if enabled then routes.Study.allDefault() else routes.Study.puzzles(order = order.some))
+                )(if enabled then trs.allStudies() else frag("Puzzle studies"))
+              },
               formatToggle,
               bits.newForm()
             ),
@@ -237,8 +258,8 @@ final class StudyListUi(helpers: Helpers, bits: StudyBits):
       )(trs.whatAreStudies())
     )
 
-  def searchForm(placeholder: String, value: String, order: StudyOrder) =
-    form(cls := "search", action := routes.Study.search(), method := "get")(
+  def searchForm(placeholder: String, value: String, order: StudyOrder, target: Call = routes.Study.search()) =
+    form(cls := "search", action := target, method := "get")(
       form3.hidden("order", order.key),
       input(name := "q", st.placeholder := placeholder, st.value := value, enterkeyhint := "search"),
       submitButton(cls := "button", dataIcon := Icon.Search)

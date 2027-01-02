@@ -42,7 +42,7 @@ final class TopNav(helpers: Helpers):
           linkTitle(puzzleUrl, trans.site.puzzles()),
           div(role := "group")(
             a(href := puzzleUrl)(trans.site.puzzles()),
-            a(href := routes.Puzzle.browser())("Puzzle Browser"),
+            a(href := routes.Study.puzzles())("Puzzle Browser"),
             a(href := langHref(routes.Puzzle.themes))(trans.puzzle.puzzleThemes()),
             a(href := routes.Puzzle.dashboard(Days(30), "home", none))(trans.puzzle.puzzleDashboard()),
             a(href := langHref(routes.Puzzle.streak))("Puzzle Streak"),

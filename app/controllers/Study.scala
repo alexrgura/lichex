@@ -87,6 +87,17 @@ final class Study(
             )
           yield res
 
+  def puzzles(page: Int, order: Option[StudyOrder], q: String) = Open:
+    val current = page.atLeast(1)
+    val sort = order.filter(Orders.withoutSelector.contains).getOrElse(Orders.default)
+    val query = q.trim.take(100)
+    Reasonable(current):
+      for
+        pager <- env.study.pager.puzzles(sort, current, query)
+        _ <- preloadMembers(pager)
+        result <- Ok.page(views.study.list.puzzles(pager, sort, query))
+      yield result
+
   def byOwnerDefault(username: UserStr, page: Int) =
     byOwner(username, Orders.default, page)
 

@@ -22,31 +22,6 @@ final class ChapterRepo(val coll: AsyncColl)(using Executor, org.apache.pekko.st
   val sortOrder = sort.asc("order")
   val sortOrderDesc = sort.desc("order")
 
-  def publicPuzzles(page: Int, size: Int): Fu[List[(StudyId, StudyChapterId, StudyChapterName, String)]] =
-    coll: chapters =>
-      chapters.aggregateList(size + 1): framework =>
-        import framework.*
-        Match(bdoc("puzzle" -> true, "gamebook" -> true)) -> List(
-          Sort(Descending("createdAt"), Descending("_id")),
-          Project(bdoc("studyId" -> true, "name" -> true)),
-          PipelineOperator(bdoc("$lookup" -> bdoc(
-            "from" -> "study", "localField" -> "studyId", "foreignField" -> "_id", "as" -> "study"
-          ))),
-          UnwindField("study"),
-          Match(bdoc("study.visibility" -> lila.core.study.Visibility.public, "study.trash" -> bdoc("$ne" -> true))),
-          Skip((page - 1) * size),
-          Limit(size + 1),
-          Project(bdoc("studyId" -> true, "name" -> true, "study.name" -> true))
-        )
-      .map(_.flatMap { doc =>
-        for
-          studyId <- doc.getAsOpt[StudyId]("studyId")
-          chapterId <- doc.getAsOpt[StudyChapterId]("_id")
-          chapterName <- doc.getAsOpt[StudyChapterName]("name")
-          studyName <- doc.getAsOpt[Bdoc]("study").flatMap(_.getAsOpt[String]("name"))
-        yield (studyId, chapterId, chapterName, studyName)
-      })
-
   def byId(id: StudyChapterId): Fu[Option[Chapter]] = coll(_.byId[Chapter](id))
 
   def studyIdOf(chapterId: StudyChapterId): Fu[Option[StudyId]] =
