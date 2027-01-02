@@ -327,6 +327,7 @@ db.study.createIndex({ topics: 1, createdAt: -1 }, { partialFilterExpression: { 
 db.study.createIndex({ topics: 1, updatedAt: -1 }, { partialFilterExpression: { topics: { $exists: 1 } } });
 db.study.createIndex({ topics: 1, likes: -1 }, { partialFilterExpression: { topics: { $exists: 1 } } });
 db.study.createIndex({ uids: 1, rank: -1 }, { partialFilterExpression: { topics: { $exists: 1 } } });
+db.study_chapter_flat.createIndex({ puzzle: 1, createdAt: -1, _id: -1 }, { partialFilterExpression: { puzzle: true } });
 db.study_chapter_flat.createIndex({ studyId: 1, order: 1 });
 db.study_chapter_flat.createIndex(
   { 'relay.fideIds': 1 },

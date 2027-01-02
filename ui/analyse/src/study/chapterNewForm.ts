@@ -52,6 +52,7 @@ export const modeChoices = [
   ['practice', i18n.site.practiceWithComputer],
   ['conceal', i18n.study.hideNextMoves],
   ['gamebook', i18n.study.interactiveLesson],
+  ['puzzle', 'Puzzle'],
 ];
 
 export const fieldValue = (e: Event, id: string) =>
@@ -204,9 +205,11 @@ export class StudyChapterNewForm {
       ? 'practice'
       : defined(currentChapter.conceal)
         ? 'conceal'
-        : currentChapter.gamebook
-          ? 'gamebook'
-          : 'normal';
+        : currentChapter.puzzle
+          ? 'puzzle'
+          : currentChapter.gamebook
+            ? 'gamebook'
+            : 'normal';
 
     this.dialog = await snabDialog<StudyChapterNewForm>({
       closeButton: true,

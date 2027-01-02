@@ -683,6 +683,7 @@ final class StudyApi(
             name = Chapter.fixName(data.name),
             practice = (!chapter.setup.isGlinski && data.isPractice).option(true),
             gamebook = (!chapter.setup.isGlinski && data.isGamebook).option(true),
+            puzzle = (!chapter.setup.isGlinski && data.isPuzzle).option(true),
             conceal = (chapter.conceal, !chapter.setup.isGlinski && data.isConceal) match
               case (None, true) => chapter.root.ply.some
               case (Some(_), false) => None
@@ -708,6 +709,7 @@ final class StudyApi(
                   newChapter.setup.orientation != chapter.setup.orientation ||
                   newChapter.practice != chapter.practice ||
                   newChapter.gamebook != chapter.gamebook ||
+                  newChapter.puzzle != chapter.puzzle ||
                   newChapter.description != chapter.description
               shouldUpdateChapterPreviews = newChapter.name != chapter.name
               _ <- shouldResetPosition.so:

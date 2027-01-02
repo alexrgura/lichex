@@ -105,6 +105,7 @@ export interface StudyChapterConfig {
   description?: string;
   practice: boolean;
   gamebook: boolean;
+  puzzle?: boolean;
   conceal?: number;
 }
 
@@ -117,6 +118,7 @@ export interface StudyChapter {
   practice: boolean;
   conceal?: number;
   gamebook: boolean;
+  puzzle?: boolean;
   features: StudyChapterFeatures;
   description?: string;
   relayPath?: TreePath;
@@ -210,7 +212,7 @@ export interface StudyPlayer extends StudyPlayerBase {
 }
 
 export type Orientation = 'black' | 'white' | 'auto';
-export type ChapterMode = 'normal' | 'practice' | 'gamebook' | 'conceal';
+export type ChapterMode = 'normal' | 'practice' | 'gamebook' | 'conceal' | 'puzzle';
 
 export interface ChapterData {
   name: string;

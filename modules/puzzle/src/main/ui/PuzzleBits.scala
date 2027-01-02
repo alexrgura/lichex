@@ -30,6 +30,7 @@ final class PuzzleBits(helpers: Helpers):
       a(href := routes.Puzzle.home)(
         trans.site.puzzles()
       ),
+      a(cls := active.active("browser"), href := routes.Puzzle.browser())("Puzzle Browser"),
       a(cls := active.active("themes"), href := routes.Puzzle.themes)(
         trans.puzzle.puzzleThemes()
       ),

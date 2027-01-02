@@ -25,7 +25,8 @@ case class Chapter(
     relay: Option[Chapter.Relay] = None,
     serverEval: Option[Chapter.ServerEval] = None,
     denorm: Option[Chapter.LastPosDenorm] = None,
-    createdAt: Instant
+    createdAt: Instant,
+    puzzle: Option[Boolean] = None
 ) extends Chapter.Like:
 
   import Chapter.BothClocks
@@ -188,7 +189,8 @@ object Chapter:
       practice: Boolean,
       gamebook: Boolean,
       conceal: Option[Ply],
-      relay: Option[Relay] = None
+      relay: Option[Relay] = None,
+      puzzle: Boolean = false
   ) =
     Chapter(
       id = makeId,
@@ -203,5 +205,6 @@ object Chapter:
       gamebook = gamebook.option(true),
       conceal = conceal,
       relay = relay,
-      createdAt = nowInstant
+      createdAt = nowInstant,
+      puzzle = puzzle.option(true)
     )

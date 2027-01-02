@@ -129,9 +129,11 @@ function viewLoaded(ctrl: StudyChapterEditForm, data: StudyChapterConfig): VNode
     ? 'practice'
     : defined(data.conceal)
       ? 'conceal'
-      : data.gamebook
-        ? 'gamebook'
-        : 'normal';
+      : data.puzzle
+        ? 'puzzle'
+        : data.gamebook
+          ? 'gamebook'
+          : 'normal';
   return [
     div('.form-split', [
       div('.form-group.form-half', [

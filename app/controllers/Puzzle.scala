@@ -25,6 +25,13 @@ import lila.ui.LangPath
 
 final class Puzzle(env: Env, apiC: => Api) extends LilaController(env):
 
+  def browser(page: Int) = Open:
+    val current = page.atLeast(1)
+    Reasonable(current, Max(100)):
+      val size = 24
+      env.study.chapterRepo.publicPuzzles(current, size).flatMap: puzzles =>
+        Ok.page(views.puzzle.browser(puzzles.take(size), current, puzzles.size > size && current < 100))
+
   import env.puzzle.{ jsonView, selector }
 
   private def renderShow(

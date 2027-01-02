@@ -101,6 +101,7 @@ final class JsonView(
   private def addChapterMode(c: Chapter)(js: JsObject): JsObject =
     js.add("practice", c.isPractice)
       .add("gamebook", c.isGamebook)
+      .add("puzzle", c.puzzle.contains(true))
       .add("conceal", c.conceal)
 
   private[study] given Writes[StudyMember.Role] = Writes: r =>

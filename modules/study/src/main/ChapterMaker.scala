@@ -103,6 +103,7 @@ final private class ChapterMaker(
       ownerId = userId,
       practice = data.isPractice,
       gamebook = data.isGamebook,
+      puzzle = data.isPuzzle,
       conceal = data.isConceal.option(parsed.root.ply)
     )
 
@@ -167,6 +168,7 @@ final private class ChapterMaker(
       ownerId = userId,
       practice = data.isPractice,
       gamebook = data.isGamebook,
+      puzzle = data.isPuzzle,
       conceal = data.isConceal.option(root.ply)
     )
 
@@ -203,6 +205,7 @@ final private class ChapterMaker(
       ownerId = userId,
       practice = data.isPractice,
       gamebook = data.isGamebook,
+      puzzle = data.isPuzzle,
       conceal = data.isConceal.option(root.ply)
     )
 
@@ -256,7 +259,7 @@ private object ChapterMaker:
 
   enum Mode:
     def key = toString.toLowerCase
-    case Normal, Practice, Gamebook, Conceal
+    case Normal, Practice, Gamebook, Conceal, Puzzle
   object Mode:
     def apply(key: String) = values.find(_.key == key)
 
@@ -264,7 +267,8 @@ private object ChapterMaker:
     def orientation: Orientation
     def mode: ChapterMaker.Mode
     def isPractice = mode == Mode.Practice
-    def isGamebook = mode == Mode.Gamebook
+    def isPuzzle = mode == Mode.Puzzle
+    def isGamebook = mode == Mode.Gamebook || isPuzzle
     def isConceal = mode == Mode.Conceal
 
   enum Orientation(val key: String, val resolve: Option[Color]):
